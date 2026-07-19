@@ -1475,7 +1475,8 @@ def run_lxc_download_script(
     jail_path=None,
     jail_rootfs_path=None,
     distro=None,
-    release=None
+    release=None,
+    is_cloud_variant=False
 ):
     """
     Fetches the Jip-Hop LXC download script and executes it to return a
@@ -1511,9 +1512,11 @@ def run_lxc_download_script(
 
     lxc_download_script.chmod(0o700)
 
+    lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
+
     if None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
         # List images
-        lxc_download = [lxc_download_script, '--list', f'--arch={arch}']
+        lxc_download = [lxc_download_script, '--list', f'--arch={arch}'] + lxc_cloud_variant
         lxc_list = subprocess.Popen(lxc_download, stdout=subprocess.PIPE, env=env_vars)
 
         for line in iter(lxc_list.stdout.readline, b''):
@@ -1543,6 +1546,10 @@ def run_lxc_download_script(
         return e.returncode
 
     return 0
+
+
+def list_images(cloud):
+    return run_lxc_download_script(is_cloud_variant=cloud)
 
 
 def agree(question, default=None):
@@ -2663,7 +2670,14 @@ def init_commands(parser):
         {
             'name': 'images',
             'help': 'List available images to create jails from',
-            'func': run_lxc_download_script,
+            'func': list_images,
+            'options_or_positional_args': [
+                {
+                    'name_or_flags': '--cloud',
+                    'help': 'Display the the Linux distributions that support cloud-init',
+                    'action': 'store_true',
+                },
+            ]
         },
         {
             'name': 'list',
