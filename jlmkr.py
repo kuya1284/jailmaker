@@ -171,7 +171,6 @@ class KeyValueParser(configparser.ConfigParser):
     lines, as long as they are indented deeper than the first line of
     the value. Comments or keys must NOT be indented.
     """
-
     def __init__(self, *args, **kwargs):
         # Set defaults if not specified by user
         if 'interpolation' not in kwargs:
@@ -209,6 +208,7 @@ class KeyValueParser(configparser.ConfigParser):
         # Dummy section name
         self._section_name = 'a'
 
+
     def _find_cosmetic_newlines(self, text):
         # Indices of the lines containing cosmetic newlines
         cosmetic_newline_indices = set()
@@ -220,8 +220,13 @@ class KeyValueParser(configparser.ConfigParser):
 
         return cosmetic_newline_indices
 
-    # TODO: Create a solution which doesn't depend on the internal _read method
-    def _read(self, fp, fpname):
+
+    def my_read_file(self, fp, source=None):
+        """
+        Customized version of configparser.ConfigParser.read_file() to
+        preserve comments and places the config lines in a dummy section
+        instead of in [DEFAULT].
+        """
         lines = fp.readlines()
         cosmetic_newline_indices = self._find_cosmetic_newlines(''.join(lines))
 
@@ -232,19 +237,51 @@ class KeyValueParser(configparser.ConfigParser):
                 lines[i] = self._comment_template.format(self._comment_id, line)
                 self._comment_id += 1
 
-        # Convert to in-memory file and prepend a dummy section header
+        # Convert to in-memory file and prepend the dummy section header
         lines = io.StringIO(f'[{self._section_name}]\n' + ''.join(lines))
 
-        # Feed preprocessed file to original _read method
-        return super()._read(lines, fpname)
+        if source is None:
+            try:
+                source = fp.name
+            except AttributeError:
+                source = '<???>'
 
-    def read_default_string(self, string, source='<string>'):
+        super().read_file(lines, source)
+
+
+    def my_read(self, file_path):
+        """
+        Customized version of configparser.ConfigParser.read() to
+        preserve comments and places the config lines in a dummy section
+        instead of in [DEFAULT].
+        """
+        try:
+            with open(file_path, encoding=io.text_encoding(None)) as fp:
+                self.my_read_file(fp)
+        except OSError:
+            return False
+
+        return True
+
+
+    def my_read_string(self, string):
+        """
+        Customized version of configparser.ConfigParser.read_string() to
+        preserve comments and places the config lines in a dummy section
+        instead of in [DEFAULT].
+        """
+
+        # Convert config to in-memory file
+        self.my_read_file(io.StringIO(string), '<string>')
+
+
+    def read_default_string(self, string):
         # Ignore all comments when parsing default key/values
         string = [l for l in string.splitlines() if not l.startswith(self._comment_prefixes_backup)]
         string = '\n'.join(string)
 
-        # Feed preprocessed file to original _read method
-        return super()._read(io.StringIO('[DEFAULT]\n' + string), source)
+        self.my_read_string('[DEFAULT]\n' + string)
+
 
     def write(self, fp, space_around_delimiters=False):
         # Write the config to an in-memory file
@@ -268,6 +305,7 @@ class KeyValueParser(configparser.ConfigParser):
 
         fp.write(''.join(lines).rstrip())
 
+
     def my_set(self, option, value):
         """
         Sets value for specified option key
@@ -281,11 +319,13 @@ class KeyValueParser(configparser.ConfigParser):
 
         super().set(self._section_name, option, value)
 
+
     def my_get(self, option, fallback=_UNSET):
         """
         Returns the value for specified option key
         """
         return super().get(self._section_name, option, fallback=fallback)
+
 
     def my_getboolean(self, option, fallback=_UNSET):
         """
@@ -321,11 +361,13 @@ class Chroot:
         self.old_root = None
         self.initial_cwd = None
 
+
     def __enter__(self):
         self.old_root = os.open('/', os.O_PATH)
         self.initial_cwd = Path.cwd().absolute()
         os.chdir(self.new_root)
         os.chroot('.')
+
 
     def __exit__(self, exc_type, exc_value, traceback):
         os.chdir(self.old_root)
@@ -1107,7 +1149,7 @@ def parse_config_file(jail_config_path):
 
     try:
         with jail_config_path.open('r') as fp:
-            config.read_file(fp)
+            config.my_read_file(fp)
     except FileNotFoundError:
         eprint(f'Unable to find config file: {jail_config_path}')
         return None
@@ -1748,16 +1790,17 @@ def init_config_from_template(config, config_path, is_interactive):
         # Read and initialize from STDIN
         if config_path == '-':
             print('Reading options from config template entered via STDIN.')
-            print(f'{GREEN}Enter the config options on a new line, then press Ctrl + D when done.{NORMAL}')
+            print(f'{GREEN}Enter the config options on a new line, then press CTRL+D when done.{NORMAL}')
 
-            config.read_string(sys.stdin.read())
+            config.my_read_string(sys.stdin.read())
 
             print('Options read from STDIN successful.')
             return
 
         # Read and initialize from file
         print(f'Reading options from config template: {config_path}.')
-        if config_path not in config.read(config_path):
+
+        if not config.my_read(config_path):
             fail(f'Failed to read config template {config_path}. Exiting!')
 
         print('Options read from file successful.')
@@ -1782,10 +1825,12 @@ def init_config_from_template(config, config_path, is_interactive):
 
     input(f'{GREEN}Press Enter to open the text editor.{NORMAL}')
 
-    with tempfile.NamedTemporaryFile(mode='w+t') as f:
-        subprocess.call([get_text_editor(), f.name])
-        f.seek(0)
-        config.read_file(f)
+    with tempfile.NamedTemporaryFile(mode='w+t') as fp:
+        subprocess.call([get_text_editor(), fp.name])
+
+        fp.seek(0)
+        config.my_read_file(fp)
+
         print('Options read from text editor successful.')
 
 
@@ -2018,7 +2063,7 @@ def get_create_data(create_options):
     4. Interactive inputs (when jail_name is omitted)
     """
     config = KeyValueParser()
-    config.read_string(DEFAULT_CONFIG)
+    config.read_default_string(DEFAULT_CONFIG)
 
     config_path = create_options.get('config')
 
