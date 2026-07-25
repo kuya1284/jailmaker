@@ -37,6 +37,10 @@ from pathlib import Path
 from textwrap import dedent
 
 DEFAULT_CONFIG = """
+# Indentation to use in the config, which defaults to 2 spaces; tab may 
+# be used instead by setting the value to '\t'
+indent='  '
+
 # Toggle the startup flag to control the jails that should be started 
 # when the host OS boots up 
 startup=0
@@ -2395,8 +2399,7 @@ def create_jail(**create_options):
         set_hostname(jail_name, hostname, jail_rootfs_path)
 
         with jail_config_path.open('w') as fp:
-            indent = '  '
-            config.my_write(fp, indent)
+            config.my_write(fp, eval(config.my_get('indent', '\t')))
 
         jail_config_path.chmod(0o600)
     except BaseException as error:
