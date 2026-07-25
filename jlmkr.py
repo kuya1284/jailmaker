@@ -63,23 +63,25 @@ systemd_nspawn_user_args=
 # Specify command/script to run on the HOST before starting the jail
 # For example to load kernel modules and config kernel settings
 pre_start_hook=
-# pre_start_hook=#!/usr/bin/bash
-#     set -euo pipefail
-#     echo 'PRE_START_HOOK_EXAMPLE'
-#     echo 1 > /proc/sys/net/ipv4/ip_forward
-#     modprobe br_netfilter
-#     echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
-#     echo 1 > /proc/sys/net/bridge/bridge-nf-call-ip6tables
+# pre_start_hook=
+#   #!/usr/bin/bash
+#   set -euo pipefail
+#   echo 'PRE_START_HOOK_EXAMPLE'
+#   echo 1 > /proc/sys/net/ipv4/ip_forward
+#   modprobe br_netfilter
+#   echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
+#   echo 1 > /proc/sys/net/bridge/bridge-nf-call-ip6tables
 
 # Specify command/script to run on the HOST after starting the jail
 # For example to attach to multiple bridge interfaces
 # when using --network-veth-extra=ve-myjail-1:veth1
 post_start_hook=
-# post_start_hook=#!/usr/bin/bash
-#     set -euo pipefail
-#     echo 'POST_START_HOOK_EXAMPLE'
-#     ip link set dev ve-myjail-1 master br2
-#     ip link set dev ve-myjail-1 up
+# post_start_hook=
+#   #!/usr/bin/bash
+#   set -euo pipefail
+#   echo 'POST_START_HOOK_EXAMPLE'
+#   ip link set dev ve-myjail-1 master br2
+#   ip link set dev ve-myjail-1 up
 
 # Specify a command/script to run on the HOST after stopping the jail
 post_stop_hook=
@@ -96,21 +98,23 @@ initial_setup=
 # initial_setup=bash -c 'apt-get update && apt-get -y upgrade'
 
 # Usually no need to change systemd_run_default_args
-systemd_run_default_args=--collect
-    --property=Delegate=yes
-    --property=RestartForceExitStatus=133
-    --property=SuccessExitStatus=133
-    --property=TasksMax=infinity
-    --property=Type=notify
-    --setenv=SYSTEMD_NSPAWN_LOCK=0
-    --property=KillMode=mixed
+systemd_run_default_args=
+  --collect
+  --property=Delegate=yes
+  --property=RestartForceExitStatus=133
+  --property=SuccessExitStatus=133
+  --property=TasksMax=infinity
+  --property=Type=notify
+  --setenv=SYSTEMD_NSPAWN_LOCK=0
+  --property=KillMode=mixed
 
 # Usually no need to change systemd_nspawn_default_args
-systemd_nspawn_default_args=--bind-ro=/sys/module
-    --boot
-    --inaccessible=/sys/module/apparmor
-    --quiet
-    --keep-unit"""
+systemd_nspawn_default_args=
+  --bind-ro=/sys/module
+  --boot
+  --inaccessible=/sys/module/apparmor
+  --quiet
+  --keep-unit"""
 
 # Use mostly default settings for systemd-nspawn but with systemd-run
 # instead of a service file:
@@ -283,21 +287,57 @@ class KeyValueParser(configparser.ConfigParser):
         self.my_read_string('[DEFAULT]\n' + string)
 
 
-    def write(self, fp, space_around_delimiters=False):
+    def _my_write_section(self, fp, section_name, section_items, delimiter, indent='\t'):
+        """
+        Customized version of configparser.ConfigParser._write_section()
+        to indent multi-line values with a custom indentation.
+        """
+        fp.write('[{}]\n'.format(section_name))
+
+        for key, value in section_items:
+            value = self._interpolation.before_write(self, section_name, key, value)
+
+            if value is not None or not self._allow_no_value:
+                value = delimiter + str(value).replace('\n', f'\n{indent}')
+            else:
+                value = ''
+
+            fp.write('{}{}\n'.format(key, value))
+
+        fp.write('\n')
+
+
+    def my_write(self, fp, indent='\t'):
+        """
+        Customized version of configparser.ConfigParser.write() to
+        prevent delimiters around keys and values from being surrounded
+        by spaces and to leverage `_my_write_section()` in order to
+        indent multi-line values with a custom indentation.
+        """
         # Write the config to an in-memory file
-        with io.StringIO() as sfile:
-            super().write(sfile, space_around_delimiters)
+        with io.StringIO() as in_mem_file:
+            delimiter = self._delimiters[0]
+            default_section = self.default_section
+            defaults = self._defaults
+            sections = self._sections
 
-            # Start from the beginning of sfile
-            sfile.seek(0)
+            if defaults:
+                items = defaults.items()
+                self._my_write_section(in_mem_file, default_section, items, delimiter, indent)
 
-            line = sfile.readline()
+            for section in sections:
+                items = sections[section].items()
+                self._my_write_section(in_mem_file, section, items, delimiter, indent)
 
-            # Throw away lines until the dummy section header is reached
+            # Start from the beginning before parsing each line
+            in_mem_file.seek(0)
+            line = in_mem_file.readline()
+
+            # Remove all lines until the dummy section header is reached
             while line.strip() != f'[{self._section_name}]':
-                line = sfile.readline()
+                line = in_mem_file.readline()
 
-            lines = sfile.readlines()
+            lines = in_mem_file.readlines()
 
         for i, line in enumerate(lines):
             # Remove the comment id prefix
@@ -1170,6 +1210,8 @@ def systemd_escape_path(path):
 
 
 def add_hook(jail_path, systemd_run_extra_args, hook_command, hook_type):
+    hook_command = hook_command.strip()
+
     if not hook_command:
         return
 
@@ -2326,7 +2368,8 @@ def create_jail(**create_options):
         set_hostname(jail_name, hostname, jail_rootfs_path)
 
         with jail_config_path.open('w') as fp:
-            config.write(fp)
+            indent = '  '
+            config.my_write(fp, indent)
 
         jail_config_path.chmod(0o600)
     except BaseException as error:
