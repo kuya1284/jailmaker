@@ -36,15 +36,28 @@ from packaging.version import parse as parse_version
 from pathlib import Path
 from textwrap import dedent
 
-DEFAULT_CONFIG = """startup=0
+DEFAULT_CONFIG = """
+# Toggle the startup flag to control the jails that should be started 
+# when the host OS boots up 
+startup=0
+
+# Toggle cloud-init; this setting will be used to determine the Linux 
+# variant to download when creating a new jail, as well as to determine
+# how the hostname should be initialized/updated whenever the setting is 
+# changed
+cloud=0
 
 # Set a custom internal hostname inside the jail or leave empty to 
 # automatically use the jail's name for the hostname
 hostname=
 
-# Enable or disable Secure Computing Mode (seccomp); disabling seccomp 
+# Toggle Secure Computing Mode (seccomp); disabling seccomp 
 # filtering improves performance but at the expense of security
 seccomp=1
+
+# Linux Distro and release to use when creating a new jail
+distro=debian
+release=bookworm
 
 # Intel and NVIDIA GPU passthrough settings
 gpu_passthrough_intel=0
@@ -86,10 +99,6 @@ post_start_hook=
 # Specify a command/script to run on the HOST after stopping the jail
 post_stop_hook=
 # post_stop_hook=echo 'POST_STOP_HOOK_EXAMPLE'
-
-# Only used while creating the jail
-distro=debian
-release=bookworm
 
 # Specify command/script to run IN THE JAIL on the first start (once
 # networking is ready in the jail). Useful to install packages on top of
@@ -1231,9 +1240,6 @@ def add_hook(jail_path, systemd_run_extra_args, hook_command, hook_type):
     systemd_run_extra_args += [f'--property={hook_type}={systemd_escape_path(hook_file)}']
 
 
-# TODO: Look into cloud-init to see if it can be used to help initialize
-#  the jail, especially all the network settings in this section... but
-#  note that not all distros support it
 def set_hostname(jail_name, hostname, jail_rootfs_path):
     """
     Updates the internal hostname with a custom value, then prepend the
@@ -1624,7 +1630,8 @@ def run_lxc_download_script(
             f'--dist={distro}',
             f'--release={release}',
         ]
-        subprocess.run(lxc_download, check=True, env=env_vars)
+
+        subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
     except subprocess.CalledProcessError as e:
         eprint('Aborting...')
         return e.returncode
@@ -1790,8 +1797,6 @@ def ask_jail_name(name=''):
 
 def ask_custom_hostname(hostname=None):
     while True:
-        print()
-
         prompt = 'Enter hostname for jail (press ENTER or leave blank to use jail name): '
         hostname = input_with_default(prompt, hostname).strip()
 
@@ -1882,7 +1887,8 @@ def init_config_from_cli(config, create_options):
     will replace the default options.
     """
     is_user_override = False
-    is_start_now = create_options.get('start')
+    is_start_now = create_options.pop('start')
+    is_cli_cloud_variant = create_options.get('cloud') is not None
     is_cli_distro = create_options.get('distro') is not None
     is_cli_release = create_options.get('release') is not None
 
@@ -1890,6 +1896,8 @@ def init_config_from_cli(config, create_options):
         fail('You must specify the --release when using --distro.')
     if is_cli_release and not is_cli_distro:
         fail('You must specify the --distro when using --release.')
+    if is_cli_cloud_variant and not (is_cli_release and is_cli_release):
+        fail('You must specify the --distro and --release when using --cloud.')
 
     options = [
         'distro',
@@ -1910,6 +1918,10 @@ def init_config_from_cli(config, create_options):
 
             config.my_set(option, value)
             is_user_override = True
+
+    if is_cli_cloud_variant:
+        config.my_set('cloud', create_options.get('cloud'))
+        is_user_override = True
 
     cli_systemd_nspawn_user_args = create_options.get('systemd_nspawn_user_args')
 
@@ -1958,13 +1970,14 @@ def init_config_from_user_input(config, create_options, jail_name, is_interactiv
     is_cli_gpu_passthrough_intel = create_options.get('gpu_passthrough_intel') is not None
     is_cli_gpu_passthrough_nvidia = create_options.get('gpu_passthrough_nvidia') is not None
     is_cli_startup = create_options.get('startup') is not None
+    is_config_cloud_variant = config.my_getboolean('cloud')
     config_distro = config.my_get('distro')
     config_release = config.my_get('release')
 
-    if (not is_cli_distro
-        and not is_cli_release
-        and not agree(f'Install the recommended image ({config_distro} {config_release})?', 'y')
-    ):
+    variant = ('cloud' if is_config_cloud_variant else 'default') + ' variant'
+    recommended_prompt = f'Install the recommended image ({config_distro} {config_release} - {variant})?'
+
+    if not is_cli_distro and not is_cli_release and not agree(recommended_prompt, 'y'):
         dprint(
             f"""
             {YELLOW}{BOLD}WARNING: ADVANCED USAGE{NORMAL}
@@ -1978,32 +1991,34 @@ def init_config_from_user_input(config, create_options, jail_name, is_interactiv
         input(f'{GREEN}Press Enter to continue...{NORMAL}')
         print()
 
-        if run_lxc_download_script() != 0:
+        if not is_config_cloud_variant:
+            print()
+            prompt = 'Would you like to download the CLOUD variant to install the distro using cloud-init?'
+            agree_with_default(config, 'cloud', prompt)
+
+            is_config_cloud_variant = config.my_getboolean('cloud')
+            print()
+
+        if run_lxc_download_script(is_cloud_variant=is_config_cloud_variant) != 0:
             fail('Failed to list images. Aborting...')
 
         print()
         print('Choose from the DIST column.')
-        print()
         config.my_set('distro', input(f'{GREEN}Distro:{NORMAL} '))
 
         print()
         print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
-        print()
         config.my_set('release', input(f'{GREEN}Release:{NORMAL} '))
-        print()
 
     if not is_cli_gpu_passthrough_intel and not config.my_getboolean('gpu_passthrough_intel'):
         agree_with_default(config, 'gpu_passthrough_intel', 'Passthrough the Intel GPU (if present)?')
-        print()
 
     if not is_cli_gpu_passthrough_nvidia and not config.my_getboolean('gpu_passthrough_nvidia'):
         agree_with_default(config, 'gpu_passthrough_nvidia', 'Passthrough the NVIDIA GPU (if present)?')
-        print()
 
     if not config.my_getboolean('seccomp'):
-        prompt = f'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
+        prompt = 'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
         config.my_set('seccomp', agree(prompt, 'n'))
-        print()
 
     dprint(
         f"""
@@ -2114,7 +2129,7 @@ def get_create_data(create_options):
     jail_name = ask_jail_name(jail_name) if is_interactive else jail_name
 
     if not (is_valid_jail_name_or_hostname(jail_name) and is_jail_name_available(jail_name)):
-        return None, None
+        return None, None, None
 
     init_config_from_template(config, config_path, is_interactive)
     is_start_now = init_config_from_cli(config, create_options)
@@ -2182,6 +2197,7 @@ def create_jail(**create_options):
 
     jail_path = get_jail_path(jail_name)
     hostname = config.my_get('hostname')
+    is_cloud_variant = config.my_getboolean('cloud')
     distro = config.my_get('distro')
     release = config.my_get('release')
 
@@ -2214,7 +2230,14 @@ def create_jail(**create_options):
         # isn't needed
         jail_config_path.open('a').close()
 
-        code = run_lxc_download_script(jail_name, jail_path, jail_rootfs_path, distro, release)
+        code = run_lxc_download_script(
+            jail_name,
+            jail_path,
+            jail_rootfs_path,
+            distro,
+            release,
+            is_cloud_variant
+        )
 
         if code != 0:
             cleanup(jail_path)
@@ -2280,6 +2303,10 @@ def create_jail(**create_options):
         # Remove config files created by systemd
         (jail_rootfs_path / 'etc/machine-id').unlink(missing_ok=True)
         (jail_rootfs_path / 'etc/resolv.conf').unlink(missing_ok=True)
+
+        # Enable cloud-init
+        if is_cloud_variant:
+            (jail_rootfs_path / 'etc/cloud/cloud-init.disabled').unlink(missing_ok=True)
 
         # Prevent root login failures when logging in with Secure TTY
         #
@@ -2689,12 +2716,29 @@ def init_commands(parser):
             'split_args': True,
             'options_or_positional_args': [
                 jail_name_help | {'nargs': '?'},
-                {'name_or_flags': '--distro'},
-                {'name_or_flags': '--release'},
                 {
-                    'name_or_flags': '--start',
-                    'help': 'Start jail after create',
-                    'action': 'store_true',
+                    'name_or_flags': '--cloud',
+                    'help': 'Install cloud variant of the Linux distribution; allows the jail to be provisioned using cloud-init; requires --distro and --release',
+                    'type': int,
+                    'choices': [0, 1],
+                },
+                {
+                    'name_or_flags': '--distro',
+                    'help': 'Linux distribution to install; requires --release',
+                },
+                {
+                    'name_or_flags': '--release',
+                    'help': 'Codename or version of the Linux distribution to install; requires --distro',
+                },
+                {
+                    'name_or_flags': '--hostname',
+                    'help': "Custom internal Hostname inside the jail; omitting will default to using the jail's name",
+                },
+                {
+                    'name_or_flags': '--seccomp',
+                    'help': 'Toggle Secure Computing Mode (seccomp); disabling seccomp filtering improves performance at the expense of security',
+                    'type': int,
+                    'choices': [0, 1],
                 },
                 {
                     'name_or_flags': '--startup',
@@ -2703,14 +2747,9 @@ def init_commands(parser):
                     'choices': [0, 1],
                 },
                 {
-                    'name_or_flags': '--hostname',
-                    'help': "Custom internal Hostname; omitting will default to using the jail's name",
-                },
-                {
-                    'name_or_flags': '--seccomp',
-                    'help': 'Toggle Secure Computing Mode (seccomp); disabling seccomp filtering improves performance at the expense of security',
-                    'type': int,
-                    'choices': [0, 1],
+                    'name_or_flags': '--start',
+                    'help': 'Start jail after create',
+                    'action': 'store_true',
                 },
                 {
                     'name_or_flags': ['-c', '--config'],
