@@ -37,10 +37,6 @@ from pathlib import Path
 from textwrap import dedent
 
 DEFAULT_CONFIG = """
-# Indentation to use in the config, which defaults to 2 spaces; tab may 
-# be used instead by setting the value to '\t'
-indent='  '
-
 # Toggle the startup flag to control the jails that should be started 
 # when the host OS boots up 
 startup=0
@@ -299,16 +295,11 @@ class KeyValueParser(configparser.ConfigParser):
             if re.search(self._key_regex, line):
                 continue
 
-            indent_saver =  f'  {self._indentation_saver}'
-
-            # Do not double up on the indentation saver
-            if indent_saver in line:
-                continue
 
             # Prefix with spaces and a double pipe to preserve
             # indentations, which will be especially useful for
             # initial_setup and cloud_init
-            lines[i] = f'{indent_saver}{line}'
+            lines[i] = f'  {self._indentation_saver}{line}'
 
         # Convert to in-memory file and prepend the dummy section header
         lines = io.StringIO(f'[{self._section_name}]\n' + ''.join(lines))
@@ -376,7 +367,6 @@ class KeyValueParser(configparser.ConfigParser):
         fp.write('\n')
 
 
-# FIXME: Strip off self._indentation_saver before writing to config file, then re-check my_get()
     def my_write(self, fp, indent='\t'):
         """
         Customized version of configparser.ConfigParser.write() to
@@ -410,8 +400,10 @@ class KeyValueParser(configparser.ConfigParser):
             lines = in_mem_file.readlines()
 
         for i, line in enumerate(lines):
-            # Remove the comment id prefix
-            lines[i] = self._comment_regex.sub('', line, 1)
+            # Remove the comment ID prefix, as well as the indentation
+            # prefix
+            line = self._comment_regex.sub('', line, 1)
+            lines[i] = line.removeprefix(f'{indent}{self._indentation_saver}')
 
         fp.write(''.join(lines).rstrip())
 
@@ -441,8 +433,11 @@ class KeyValueParser(configparser.ConfigParser):
 
             # Custom dedent; dedent() can't be used because there may be
             # new lines that are empty and without the indentation
-            indent = eval(self.my_get('indent'))
-            value = [line.removeprefix(indent) for line in value.splitlines()]
+            lines = value.splitlines()
+            line = lines[0]
+            indent = line[:len(line) - len(line.lstrip())]
+
+            value = [line.removeprefix(indent) for line in lines]
             value = '\n'.join(value)
 
         return value
@@ -2519,7 +2514,7 @@ def create_jail(**create_options):
         set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
 
         with jail_config_path.open('w') as fp:
-            config.my_write(fp, eval(config.my_get('indent', '\t')))
+            config.my_write(fp)
 
         jail_config_path.chmod(0o600)
     except BaseException as error:
