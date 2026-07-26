@@ -7,6 +7,7 @@ all files via bind mounts, thanks to systemd-nspawn!
 
 __version__ = '2.3.1'
 __author__ = 'Jip-Hop'
+__credits__ = 'kuya1284'
 __copyright__ = 'Copyright (C) 2023, Jip-Hop'
 __license__ = 'LGPL-3.0-only'
 __disclaimer__ = """USE THIS SCRIPT AT YOUR OWN RISK!
@@ -34,7 +35,9 @@ from collections import defaultdict
 from inspect import cleandoc
 from packaging.version import parse as parse_version
 from pathlib import Path
+from queue import Queue
 from textwrap import dedent
+from threading import Thread, Event
 
 DEFAULT_CONFIG = """
 # Toggle the startup flag to control the jails that should be started 
@@ -1362,6 +1365,49 @@ def set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant):
     print(hosts.strip(), file=hosts_file.open('w'))
 
 
+def tail_cloud_init_log(jail_rootfs_path, is_cloud_init, short_circuit):
+    if not is_cloud_init:
+        short_circuit.set()
+        return
+
+    cloud_init_output_file = jail_rootfs_path / 'var/log/cloud-init-output.log'
+    cloud_init_output_file.touch()
+    cloud_init_output_file.chmod(0o640)
+
+    with open(cloud_init_output_file, 'r') as fp:
+        fp.seek(0)
+
+        while not short_circuit.is_set():
+            line = fp.readline()
+
+            if not line:
+                # Wait until something new comes in
+                time.sleep(0.2)
+                continue
+
+            print(line.strip())
+
+
+def start_jail_threaded(jail_name, systemd_run, return_codes):
+    try:
+        systemd_run = subprocess.run(systemd_run, check=True)
+    except subprocess.CalledProcessError as e:
+        dprint(
+            f"""
+            {RED}Failed to start Jail {jail_name}...{NORMAL}
+            In case of a config error, you may fix it with:
+
+            {SCRIPT_NAME} edit {jail_name}
+            """,
+            True
+        )
+
+        return_codes.put(e.returncode)
+        return
+
+    return_codes.put(systemd_run.returncode)
+
+
 def start_jail(jail_name):
     """
     Starts jail with given name.
@@ -1508,21 +1554,25 @@ def start_jail(jail_name):
 
         print()
 
-    try:
-        systemd_run = subprocess.run(systemd_run, check=True)
-    except subprocess.CalledProcessError as e:
-        dprint(
-            f"""
-            Failed to start Jail {jail_name}...
-            In case of a config error, you may fix it with:
-            {SCRIPT_NAME} edit {jail_name}
-            """,
-            True
-        )
+    # Execute the subprocess in a thread, just in case cloud-init is
+    # used so that the output from cloud-init could appear on STDOUT. If
+    # cloud-init isn't used, the thread for tail_cloud_init_log() will
+    # be deferred.
+    short_circuit = Event()
+    return_codes = Queue()
 
-        return e.returncode
+    log_thread = Thread(target=tail_cloud_init_log, args=(jail_rootfs_path, is_cloud_init, short_circuit))
+    start_thread = Thread(target=start_jail_threaded, args=(jail_name, systemd_run, return_codes))
 
-    return_code = systemd_run.returncode
+    log_thread.start()
+    start_thread.start()
+    start_thread.join()
+    short_circuit.set()
+    return_code = return_codes.get()
+
+    if return_code != 0:
+        return return_code
+
     print()
 
     # Handle the initial setup after Jail is up and running (for the
@@ -1560,6 +1610,7 @@ def start_jail(jail_name):
                 '--property=Wants=network-online.target',
                 f'/{initial_setup_file_name}',
             ]
+
             systemd_run = exec_jail(jail_name, systemd_run, False)
         except subprocess.CalledProcessError as e:
             eprint('Tried to run the following commands inside the jail:')
@@ -2414,12 +2465,10 @@ def create_jail(**create_options):
 
                 user_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/user-data'
                 user_data_file.parent.mkdir(parents=True, exist_ok=True)
-
                 print(f'Creating user-data file for cloud-init: {user_data_file}.')
                 print(cloud_init, file=user_data_file.open('w'))
 
                 manage_hosts_file = jail_rootfs_path / 'etc/cloud/cloud.cfg.d/01_manage_hosts.cfg'
-
                 print(f'Creating cloud-init config file for manage_etc_hosts: {manage_hosts_file}.')
                 print('manage_etc_hosts: true', file=manage_hosts_file.open('w'))
 
@@ -2561,7 +2610,6 @@ def edit_jail(jail_name):
         return 0
 
     print()
-
     prompt = f'{YELLOW}You must restart "{jail_name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
 
     if agree(prompt, 'n'):
