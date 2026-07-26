@@ -376,6 +376,7 @@ class KeyValueParser(configparser.ConfigParser):
         fp.write('\n')
 
 
+# FIXME: Strip off self._indentation_saver before writing to config file, then re-check my_get()
     def my_write(self, fp, indent='\t'):
         """
         Customized version of configparser.ConfigParser.write() to
@@ -1466,17 +1467,22 @@ def start_jail(jail_name):
         # root
         systemd_run_extra_args += ['--setenv=SYSTEMD_SECCOMP=0']
 
+    is_cloud_init = False
     initial_setup = None
 
     # Only initialize "initial_setup" when creating a new jail (from a
     # config template), which is determined by the existence of the
     # Machine ID
     if not (jail_rootfs_path / 'etc/machine-id').exists():
-        initial_setup = config.my_get('initial_setup') or None
+        is_cloud_init = bool(config.my_get('cloud_init', False))
+        initial_setup = config.my_get('initial_setup', None)
 
-    if initial_setup:
-        # Ensure the jail init system is ready before executing
-        # everything in "initial_setup"
+    is_init = is_cloud_init or initial_setup
+
+    if is_init:
+        # Wait for the Jail's init system to be ready before executing
+        # everything in "initial_setup" or when cloud-init has finished
+        # initializing the Jail
         systemd_nspawn_extra_args += ['--notify-ready=yes']
 
     systemd_run = [
@@ -1498,12 +1504,21 @@ def start_jail(jail_name):
         """
     )
 
+    if is_init:
+        print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
+
+        if '--network-bridge' in config.my_get('systemd_nspawn_user_args', ''):
+            print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
+            print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
+
+        print()
+
     try:
         systemd_run = subprocess.run(systemd_run, check=True)
     except subprocess.CalledProcessError as e:
         dprint(
             f"""
-            Failed to start jail {jail_name}...
+            Failed to start Jail {jail_name}...
             In case of a config error, you may fix it with:
             {SCRIPT_NAME} edit {jail_name}
             """,
@@ -1513,8 +1528,9 @@ def start_jail(jail_name):
         return e.returncode
 
     return_code = systemd_run.returncode
+    print()
 
-    # Handle the initial setup after jail is up and running (for the
+    # Handle the initial setup after Jail is up and running (for the
     # first time from a config template)
     if initial_setup:
         if not initial_setup.startswith('#!'):
@@ -1535,8 +1551,6 @@ def start_jail(jail_name):
         initial_setup_file_host_path.chmod(0o700)
 
         print(f'About to run the initial setup script: {initial_setup_file_name}.')
-        print('Waiting for networking in the jail to be ready.')
-        print('Please wait (this may take 90s in case of bridge networking with STP is enabled)...')
 
         try:
             systemd_run = [
@@ -1566,7 +1580,9 @@ def start_jail(jail_name):
 
         # Clean up the initial_setup_file_host_path
         Path(initial_setup_file_host_path).unlink(missing_ok=True)
+        print()
         print(f'Done with initial setup of jail {jail_name}!')
+        print()
 
     return return_code
 
@@ -1592,6 +1608,7 @@ def cleanup(jail_path):
         eprint(f'Cleaning up: {jail_path}.')
 
         remove_zfs_dataset(jail_path)
+        print()
         return
 
     # Workaround for shutil.rmtree() FileNotFoundError race condition,
@@ -1616,6 +1633,7 @@ def cleanup(jail_path):
 
         eprint(f'Cleaning up: {jail_path}.')
         shutil.rmtree(jail_path, onerror=_onerror)
+        print()
 
 
 def input_with_default(prompt, default):
@@ -2416,14 +2434,17 @@ def create_jail(**create_options):
         terminal_devices = '\n'.join([f'pts/{i}' for i in range(0, 11)])
         print(terminal_devices, file=(jail_rootfs_path / 'etc/securetty').open('w'))
 
+        # Modify default network settings with a bridged network setup,
+        # but only when not using cloud-init and when network_dir_path
+        # exists.
         network_dir_path = jail_rootfs_path / 'etc/systemd/network'
 
-        # Modify default network settings, if network_dir_path exists
-        if network_dir_path.is_dir():
+        if not is_cloud_variant and network_dir_path.is_dir():
+            user_args = config.my_get('systemd_nspawn_user_args', '')
             host0_network_file = jail_rootfs_path / 'lib/systemd/network/80-container-host0.network'
 
             # Check if default host0 network file exists
-            if host0_network_file.is_file():
+            if '--network-bridge' in user_args and host0_network_file.is_file():
                 # Override the default 80-container-host0.network file
                 # (by using the same name). This config applies when
                 # using the --network-bridge option of systemd-nspawn
@@ -2441,46 +2462,48 @@ def create_jail(**create_options):
             # systemd-nspawn.
             #
             # <https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_modern_network_configuration_without_gui>
-            macvlan_settings = cleandoc(
-                """
-                [Match]
-                Virtualization=container
-                Name=mv-*
+            if '--network-macvlan' in user_args:
+                macvlan_settings = cleandoc(
+                    """
+                    [Match]
+                    Virtualization=container
+                    Name=mv-*
+    
+                    [Network]
+                    DHCP=yes
+                    LinkLocalAddressing=ipv6
+    
+                    [DHCPv4]
+                    UseDNS=true
+                    UseTimezone=true
+                    """
+                )
 
-                [Network]
-                DHCP=yes
-                LinkLocalAddressing=ipv6
-
-                [DHCPv4]
-                UseDNS=true
-                UseTimezone=true
-                """
-            )
-
-            print(macvlan_settings, file=(network_dir_path / 'mv-dhcp.network').open('w'))
+                print(macvlan_settings, file=(network_dir_path / 'mv-dhcp.network').open('w'))
 
             # Setup DHCP for veth-extra network interfaces. This config
             # applies when using the --network-veth-extra option of
             # systemd-nspawn.
             #
             # <https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_modern_network_configuration_without_gui>
-            veth_extra_settings = cleandoc(
-                """
-                [Match]
-                Virtualization=container
-                Name=vee-*
+            if '--network-veth-extra' in user_args:
+                veth_extra_settings = cleandoc(
+                    """
+                    [Match]
+                    Virtualization=container
+                    Name=vee-*
+    
+                    [Network]
+                    DHCP=yes
+                    LinkLocalAddressing=ipv6
+    
+                    [DHCPv4]
+                    UseDNS=true
+                    UseTimezone=true
+                    """
+                )
 
-                [Network]
-                DHCP=yes
-                LinkLocalAddressing=ipv6
-
-                [DHCPv4]
-                UseDNS=true
-                UseTimezone=true
-                """
-            )
-
-            print(veth_extra_settings, file=(network_dir_path / 'vee-dhcp.network').open('w'))
+                print(veth_extra_settings, file=(network_dir_path / 'vee-dhcp.network').open('w'))
 
             # Override preset which caused systemd-networkd to be
             # disabled (e.g. Fedora 39)
@@ -2491,7 +2514,6 @@ def create_jail(**create_options):
             preset_path.mkdir(parents=True, exist_ok=True)
 
             preset_file = preset_path / '00-jailmaker.preset'
-
             print('enable systemd-networkd.service', file=preset_file.open('w'))
 
         set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
