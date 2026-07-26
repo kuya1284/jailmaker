@@ -2545,18 +2545,30 @@ def edit_jail(jail_name):
         eprint(f'A jail with name {jail_name} does not exist.')
         return 1
 
-    jail_config_path = get_jail_config_path(jail_name)
+    jail_config_file = get_jail_config_path(jail_name)
+
+    old_config = jail_config_file.read_text()
 
     try:
-        subprocess.run([get_text_editor(), jail_config_path], check=True)
+        subprocess.run([get_text_editor(), jail_config_file], check=True)
     except subprocess.CalledProcessError as e:
-        eprint(f'An error occurred while editing {jail_config_path}.')
+        eprint(f'An error occurred while editing {jail_config_file}.')
         return e.returncode
 
-    if jail_is_running(jail_name):
-        print()
-        print('Restart the jail for edits to apply (if you made any).')
+    new_config = jail_config_file.read_text()
 
+    if not (jail_is_running(jail_name) and new_config != old_config):
+        return 0
+
+    print()
+
+    prompt = f'{YELLOW}You must restart "{jail_name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
+
+    if agree(prompt, 'n'):
+        print()
+        return restart_jail(jail_name)
+
+    print()
     return 0
 
 
