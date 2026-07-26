@@ -77,8 +77,33 @@ gpu_passthrough_nvidia=0
 # To allow syscalls required by docker add: --system-call-filter='add_key keyctl bpf'
 systemd_nspawn_user_args=
 
-# Specify command/script to run on the HOST before starting the jail
-# For example to load kernel modules and config kernel settings
+# Specify command/script to run IN THE JAIL on the first start using 
+# cloud-init for Linux distros that support it. Useful to install  
+# packages on top of the base rootfs. This can be used in lieu of  
+# initial_setup and some commands in pre_start_hook. Requires cloud=1.
+# See https://cloudinit.readthedocs.io/en/latest/reference/examples.html
+cloud_init=
+# cloud_init=
+#   #cloud-config
+#   
+#   # Set timezone
+#   timezone: America/Los_Angeles
+# 
+#   # Enable docker sysctl values
+#   write_files:
+#     - path: /etc/sysctl.d/20-docker.conf
+#       content: |
+#         net.ipv4.conf.all.forwarding=1
+#         net.bridge.bridge-nf-call-iptables=1
+#         net.bridge.bridge-nf-call-ip6tables=1
+#   
+#   # Upgrade existing packages
+#   package_update: true
+#   package_upgrade: true
+
+# Specify command/script to run on the HOST before starting the jail. 
+# For example, load kernel modules and config kernel settings. Some of
+# the commands here could also be handled by cloud_init option as well.
 pre_start_hook=
 # pre_start_hook=
 #   #!/usr/bin/bash
@@ -106,7 +131,8 @@ post_stop_hook=
 
 # Specify command/script to run IN THE JAIL on the first start (once
 # networking is ready in the jail). Useful to install packages on top of
-# the base rootfs
+# the base rootfs. The cloud_init option may be used instead of Linux 
+# distros that support cloud-init.
 initial_setup=
 # initial_setup=bash -c 'apt-get update && apt-get -y upgrade'
 
@@ -127,7 +153,8 @@ systemd_nspawn_default_args=
   --boot
   --inaccessible=/sys/module/apparmor
   --quiet
-  --keep-unit"""
+  --keep-unit
+"""
 
 # Use mostly default settings for systemd-nspawn but with systemd-run
 # instead of a service file:
@@ -210,12 +237,16 @@ class KeyValueParser(configparser.ConfigParser):
 
         # Default delimiter to use
         delimiter = self._delimiters[0] or ''
+        escaped_delim = re.escape(delimiter)
 
         # Template to store comments as key value pair
         self._comment_template = '#{0} ' + delimiter + ' {1}'
 
         # Regex to match the comment prefix
-        self._comment_regex = re.compile(r'^#\d+\s*' + re.escape(delimiter) + r'[^\S\n]*')
+        self._comment_regex = re.compile(r'^#\d+\s*' + escaped_delim + r'[^\S\n]*')
+
+        # Regex to match a line containing an option/key
+        self._key_regex = re.compile(r'^\S+[^' + escaped_delim + '\n]+' + escaped_delim)
 
         # Regex to match cosmetic newlines (skips newlines in multiline
         # values);  consecutive whitespace from start of line followed
@@ -224,6 +255,11 @@ class KeyValueParser(configparser.ConfigParser):
 
         # Dummy section name
         self._section_name = 'a'
+
+        # Prefix to help with preserving indentations, which is
+        # primarily needed for cloud-init but could be useful for other
+        # things like scripts
+        self._indentation_saver = '||'
 
 
     def _find_cosmetic_newlines(self, text):
@@ -249,10 +285,30 @@ class KeyValueParser(configparser.ConfigParser):
 
         # Preprocess config file to preserve comments
         for i, line in enumerate(lines):
+            if line.startswith(('[DEFAULT]', f'[{self._section_name}]')):
+                continue
+
             if i in cosmetic_newline_indices or line.startswith(self._comment_prefixes_backup):
                 # Store cosmetic newline or comment with unique key
                 lines[i] = self._comment_template.format(self._comment_id, line)
+
                 self._comment_id += 1
+                continue
+
+            # Do not modify lines containing the option/key
+            if re.search(self._key_regex, line):
+                continue
+
+            indent_saver =  f'  {self._indentation_saver}'
+
+            # Do not double up on the indentation saver
+            if indent_saver in line:
+                continue
+
+            # Prefix with spaces and a double pipe to preserve
+            # indentations, which will be especially useful for
+            # initial_setup and cloud_init
+            lines[i] = f'{indent_saver}{line}'
 
         # Convert to in-memory file and prepend the dummy section header
         lines = io.StringIO(f'[{self._section_name}]\n' + ''.join(lines))
@@ -297,7 +353,7 @@ class KeyValueParser(configparser.ConfigParser):
         string = [l for l in string.splitlines() if not l.startswith(self._comment_prefixes_backup)]
         string = '\n'.join(string)
 
-        self.my_read_string('[DEFAULT]\n' + string)
+        self.my_read_string(f'[DEFAULT]\n{string}')
 
 
     def _my_write_section(self, fp, section_name, section_items, delimiter, indent='\t'):
@@ -377,7 +433,18 @@ class KeyValueParser(configparser.ConfigParser):
         """
         Returns the value for specified option key
         """
-        return super().get(self._section_name, option, fallback=fallback)
+        value = super().get(self._section_name, option, fallback=fallback)
+
+        if isinstance(value, str) and self._indentation_saver in value:
+            value = value.replace(self._indentation_saver, '').strip('\r\n')
+
+            # Custom dedent; dedent() can't be used because there may be
+            # new lines that are empty and without the indentation
+            indent = eval(self.my_get('indent'))
+            value = [line.removeprefix(indent) for line in value.splitlines()]
+            value = '\n'.join(value)
+
+        return value
 
 
     def my_getboolean(self, option, fallback=_UNSET):
@@ -1223,8 +1290,6 @@ def systemd_escape_path(path):
 
 
 def add_hook(jail_path, systemd_run_extra_args, hook_command, hook_type):
-    hook_command = hook_command.strip()
-
     if not hook_command:
         return
 
@@ -1244,12 +1309,27 @@ def add_hook(jail_path, systemd_run_extra_args, hook_command, hook_type):
     systemd_run_extra_args += [f'--property={hook_type}={systemd_escape_path(hook_file)}']
 
 
-def set_hostname(jail_name, hostname, jail_rootfs_path):
+def set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant):
     """
     Updates the internal hostname with a custom value, then prepend the
     internal hostname to the top of the hosts file to preserve the
     hostname named after the jail.
     """
+    # Configure the hostname using cloud-init?
+    if is_cloud_variant:
+        meta_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/meta-data'
+        meta_data_file.parent.mkdir(parents=True, exist_ok=True)
+
+        meta_data = cleandoc(
+            f"""
+            instance-id: {jail_name}
+            local-hostname: {hostname}
+            """
+        )
+
+        print(meta_data, file=meta_data_file.open('w'))
+        return
+
     if hostname == jail_name:
         # Nothing to do
         return
@@ -1304,6 +1384,7 @@ def start_jail(jail_name):
         eprint('Aborting...')
         return 1
 
+    is_cloud_variant = config.my_getboolean('cloud')
     hostname = config.my_get('hostname')
     is_seccomp = config.my_getboolean('seccomp')
     pre_start_hook = config.my_get('pre_start_hook')
@@ -1350,7 +1431,7 @@ def start_jail(jail_name):
     add_hook(jail_path, systemd_run_extra_args, post_start_hook, 'ExecStartPost')
     add_hook(jail_path, systemd_run_extra_args, post_stop_hook, 'ExecStopPost')
 
-    set_hostname(jail_name, hostname, jail_rootfs_path)
+    set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
     passthrough_intel(is_gpu_passthrough_intel, systemd_nspawn_extra_args)
     passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, jail_name)
 
@@ -1385,15 +1466,15 @@ def start_jail(jail_name):
         # root
         systemd_run_extra_args += ['--setenv=SYSTEMD_SECCOMP=0']
 
-    initial_setup = False
-
-    # When there's no Machine ID, then this indicates that this is the
-    # first time the jail is started
-    machine_id = jail_rootfs_path / 'etc/machine-id'
+    initial_setup = None
 
     # Only initialize "initial_setup" when creating a new jail (from a
-    # config template)
-    if not machine_id.exists() and (initial_setup := config.my_get('initial_setup')):
+    # config template), which is determined by the existence of the
+    # Machine ID
+    if not (jail_rootfs_path / 'etc/machine-id').exists():
+        initial_setup = config.my_get('initial_setup') or None
+
+    if initial_setup:
         # Ensure the jail init system is ready before executing
         # everything in "initial_setup"
         systemd_nspawn_extra_args += ['--notify-ready=yes']
@@ -2312,6 +2393,23 @@ def create_jail(**create_options):
         if is_cloud_variant:
             (jail_rootfs_path / 'etc/cloud/cloud-init.disabled').unlink(missing_ok=True)
 
+            cloud_init = config.my_get('cloud_init') or None
+
+            if cloud_init:
+                if not cloud_init.startswith('#cloud-config'):
+                    cloud_init = f'#cloud-config\n\n{cloud_init}'
+
+                user_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/user-data'
+                user_data_file.parent.mkdir(parents=True, exist_ok=True)
+
+                print(f'Creating user-data file for cloud-init: {user_data_file}.')
+                print(cloud_init, file=user_data_file.open('w'))
+
+                manage_hosts_file = jail_rootfs_path / 'etc/cloud/cloud.cfg.d/01_manage_hosts.cfg'
+
+                print(f'Creating cloud-init config file for manage_etc_hosts: {manage_hosts_file}.')
+                print('manage_etc_hosts: true', file=manage_hosts_file.open('w'))
+
         # Prevent root login failures when logging in with Secure TTY
         #
         # <https://github.com/systemd/systemd/issues/852>
@@ -2396,7 +2494,7 @@ def create_jail(**create_options):
 
             print('enable systemd-networkd.service', file=preset_file.open('w'))
 
-        set_hostname(jail_name, hostname, jail_rootfs_path)
+        set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
 
         with jail_config_path.open('w') as fp:
             config.my_write(fp, eval(config.my_get('indent', '\t')))
