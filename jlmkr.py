@@ -1671,17 +1671,17 @@ def run_lxc_download_script(
     list available images to create jails from.
     """
     arch = 'amd64'
-    lxc_dir = Path('.lxc')
+    lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
     lxc_cache = lxc_dir / 'cache'
     lxc_download_script = lxc_dir / 'lxc-download.sh'
     env_vars = {'LXC_CACHE_PATH': str(lxc_cache)}
 
     # Create the LXC directories when needed
     lxc_dir.mkdir(parents=True, exist_ok=True)
-    lxc_dir.chmod(0o700)
+    lxc_dir.chmod(0o755)
 
     lxc_cache.mkdir(parents=True, exist_ok=True)
-    lxc_cache.chmod(0o700)
+    lxc_cache.chmod(0o755)
 
     try:
         if lxc_download_script.stat().st_uid != 0:
@@ -2311,7 +2311,7 @@ def create_jail(**create_options):
             else:
                 JAILS_DIR_PATH.mkdir(parents=True, exist_ok=True)
 
-            JAILS_DIR_PATH.chmod(0o700)
+            JAILS_DIR_PATH.chmod(0o755)
 
         # Creating a dataset for the jail if the jails dir is a dataset
         if get_zfs_dataset(JAILS_DIR_PATH):
