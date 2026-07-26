@@ -1381,7 +1381,7 @@ def start_jail(jail_name):
     config = parse_config_file(jail_config_path)
 
     if not config:
-        eprint('Aborting...')
+        eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
         return 1
 
     is_cloud_variant = config.my_getboolean('cloud')
@@ -1682,7 +1682,7 @@ def run_lxc_download_script(
         urllib.request.urlretrieve(DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
         if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
-            eprint('Abort! Downloaded script has unexpected contents.')
+            eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
             return 1
 
     lxc_download_script.chmod(0o700)
@@ -1718,7 +1718,7 @@ def run_lxc_download_script(
 
         subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
     except subprocess.CalledProcessError as e:
-        eprint('Aborting...')
+        eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
         return e.returncode
 
     return 0
@@ -2085,7 +2085,7 @@ def init_config_from_user_input(config, create_options, jail_name, is_interactiv
             print()
 
         if run_lxc_download_script(is_cloud_variant=is_config_cloud_variant) != 0:
-            fail('Failed to list images. Aborting...')
+            sys.exit(1)
 
         print()
         print('Choose from the DIST column.')
