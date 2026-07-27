@@ -35,7 +35,6 @@ from collections import defaultdict
 from inspect import cleandoc
 from packaging.version import parse as parse_version
 from pathlib import Path
-from queue import Queue
 from textwrap import dedent
 from threading import Thread, Event
 
@@ -493,6 +492,160 @@ class Chroot:
         os.chroot('.')
         os.close(self.old_root)
         os.chdir(self.initial_cwd)
+
+
+class Jail:
+    def __init__(self, name, rootfs_path):
+        self._jail_name = name
+        self._jail_rootfs_path = rootfs_path
+        self._kill_event = Event()
+        self._return_code = 0
+
+
+    def _kill(self):
+        self._kill_event.set()
+
+
+    def _is_killed(self):
+        return self._kill_event.is_set()
+
+
+    def _tail_cloud_init_log(self, is_cloud_init):
+        if not is_cloud_init:
+            self._kill()
+            return
+
+        cloud_init_output_file = self._jail_rootfs_path / 'var/log/cloud-init-output.log'
+        cloud_init_output_file.touch()
+        cloud_init_output_file.chmod(0o640)
+
+        with open(cloud_init_output_file, 'r') as fp:
+            fp.seek(0)
+
+            while not self._is_killed():
+                line = fp.readline()
+
+                if not line:
+                    # Wait until something new comes in
+                    time.sleep(0.2)
+                    continue
+
+                print(line.strip())
+
+
+    def _start_jail(self, systemd_command):
+        try:
+            systemd_run = subprocess.run(systemd_command, check=True)
+        except subprocess.CalledProcessError as e:
+            dprint(
+                f"""
+                {RED}Failed to start Jail {self._jail_name}...{NORMAL}
+                In case of a config error, you may fix it with:
+
+                {SCRIPT_NAME} edit {self._jail_name}
+                """,
+                True
+            )
+
+            self._return_code = e.returncode
+            return
+
+        self._return_code = systemd_run.returncode
+
+
+    def _run_initial_setup(self, initial_setup):
+        """
+        Handles the initial setup after Jail is up and running (for the
+        first time from a config template)
+        """
+        if initial_setup:
+            return
+
+        if isinstance(initial_setup, str) and not initial_setup.startswith('#!'):
+            initial_setup = f'#!/bin/sh\n{initial_setup}'
+
+        with tempfile.NamedTemporaryFile(
+            mode='w+t',
+            prefix='jlmkr-initial-setup.',
+            dir=self._jail_rootfs_path,
+            delete=False
+        ) as initial_setup_file:
+            # Write a script file to call during initial setup
+            initial_setup_file.write(initial_setup)
+
+        initial_setup_file_name = Path(initial_setup_file.name).name
+
+        initial_setup_file_host_path = Path(initial_setup_file.name).resolve()
+        initial_setup_file_host_path.chmod(0o700)
+
+        print(f'About to run the initial setup script: {initial_setup_file_name}.')
+
+        try:
+            systemd_run = [
+                '--',
+                'systemd-run',
+                f'--unit={initial_setup_file_name}',
+                '--quiet',
+                '--pipe',
+                '--wait',
+                '--service-type=exec',
+                '--property=After=network-online.target',
+                '--property=Wants=network-online.target',
+                f'/{initial_setup_file_name}',
+            ]
+
+            systemd_run = exec_jail(self._jail_name, systemd_run, False)
+        except subprocess.CalledProcessError as e:
+            eprint('Tried to run the following commands inside the jail:')
+            eprint(initial_setup)
+            eprint()
+            eprint(f'{RED}{BOLD}Failed to run initial setup...')
+            eprint(f'You may want to manually run /{initial_setup_file_name} inside the jail for debugging purposes.')
+            eprint(f'Or stop and remove the jail and try again.{NORMAL}')
+
+            self._return_code = e.returncode
+            return
+
+        self._return_code = systemd_run.returncode
+
+        # Clean up the initial_setup_file_host_path
+        Path(initial_setup_file_host_path).unlink(missing_ok=True)
+        print()
+        print(f'Done with initial setup of jail {self._jail_name}!')
+        print()
+
+
+    def start(self, is_bridged_network, is_cloud_init, initial_setup, systemd_command):
+        """
+        Executes the systemd subprocess in a thread, just in case
+        cloud-init is used so that the output from cloud-init could
+        appear on STDOUT. If cloud-init isn't used, the thread for
+        _tail_cloud_init_log() will be deferred.
+        """
+        if is_cloud_init or initial_setup:
+            print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
+
+            if is_bridged_network:
+                print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
+                print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
+
+            print()
+
+        log_thread = Thread(target=self._tail_cloud_init_log, args=(is_cloud_init,))
+        start_thread = Thread(target=self._start_jail, args=(systemd_command,))
+
+        log_thread.start()
+        start_thread.start()
+        start_thread.join()
+        self._kill()
+
+        if self._return_code != 0:
+            return self._return_code
+
+        print()
+        self._run_initial_setup(initial_setup)
+
+        return self._return_code
 
 
 def eprint(*args, **kwargs):
@@ -1365,49 +1518,6 @@ def set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant):
     print(hosts.strip(), file=hosts_file.open('w'))
 
 
-def tail_cloud_init_log(jail_rootfs_path, is_cloud_init, short_circuit):
-    if not is_cloud_init:
-        short_circuit.set()
-        return
-
-    cloud_init_output_file = jail_rootfs_path / 'var/log/cloud-init-output.log'
-    cloud_init_output_file.touch()
-    cloud_init_output_file.chmod(0o640)
-
-    with open(cloud_init_output_file, 'r') as fp:
-        fp.seek(0)
-
-        while not short_circuit.is_set():
-            line = fp.readline()
-
-            if not line:
-                # Wait until something new comes in
-                time.sleep(0.2)
-                continue
-
-            print(line.strip())
-
-
-def start_jail_threaded(jail_name, systemd_run, return_codes):
-    try:
-        systemd_run = subprocess.run(systemd_run, check=True)
-    except subprocess.CalledProcessError as e:
-        dprint(
-            f"""
-            {RED}Failed to start Jail {jail_name}...{NORMAL}
-            In case of a config error, you may fix it with:
-
-            {SCRIPT_NAME} edit {jail_name}
-            """,
-            True
-        )
-
-        return_codes.put(e.returncode)
-        return
-
-    return_codes.put(systemd_run.returncode)
-
-
 def start_jail(jail_name):
     """
     Starts jail with given name.
@@ -1518,15 +1628,13 @@ def start_jail(jail_name):
         is_cloud_init = bool(config.my_get('cloud_init', False))
         initial_setup = config.my_get('initial_setup', None)
 
-    is_init = is_cloud_init or initial_setup
-
-    if is_init:
+    if is_cloud_init or initial_setup:
         # Wait for the Jail's init system to be ready before executing
         # everything in "initial_setup" or when cloud-init has finished
         # initializing the Jail
         systemd_nspawn_extra_args += ['--notify-ready=yes']
 
-    systemd_run = [
+    start_command = [
         'systemd-run',
         *shlex.split(config.my_get('systemd_run_default_args')),
         *systemd_run_extra_args,
@@ -1541,96 +1649,18 @@ def start_jail(jail_name):
         f"""
         Starting jail {jail_name} with the following command:
 
-        {shlex.join(systemd_run)}
+        {shlex.join(start_command)}
         """
     )
 
-    if is_init:
-        print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
+    jail = Jail(jail_name, jail_rootfs_path)
 
-        if '--network-bridge' in config.my_get('systemd_nspawn_user_args', ''):
-            print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
-            print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
-
-        print()
-
-    # Execute the subprocess in a thread, just in case cloud-init is
-    # used so that the output from cloud-init could appear on STDOUT. If
-    # cloud-init isn't used, the thread for tail_cloud_init_log() will
-    # be deferred.
-    short_circuit = Event()
-    return_codes = Queue()
-
-    log_thread = Thread(target=tail_cloud_init_log, args=(jail_rootfs_path, is_cloud_init, short_circuit))
-    start_thread = Thread(target=start_jail_threaded, args=(jail_name, systemd_run, return_codes))
-
-    log_thread.start()
-    start_thread.start()
-    start_thread.join()
-    short_circuit.set()
-    return_code = return_codes.get()
-
-    if return_code != 0:
-        return return_code
-
-    print()
-
-    # Handle the initial setup after Jail is up and running (for the
-    # first time from a config template)
-    if initial_setup:
-        if not initial_setup.startswith('#!'):
-            initial_setup = f'#!/bin/sh\n{initial_setup}'
-
-        with tempfile.NamedTemporaryFile(
-            mode='w+t',
-            prefix='jlmkr-initial-setup.',
-            dir=jail_rootfs_path,
-            delete=False
-        ) as initial_setup_file:
-            # Write a script file to call during initial setup
-            initial_setup_file.write(initial_setup)
-
-        initial_setup_file_name = Path(initial_setup_file.name).name
-
-        initial_setup_file_host_path = Path(initial_setup_file.name).resolve()
-        initial_setup_file_host_path.chmod(0o700)
-
-        print(f'About to run the initial setup script: {initial_setup_file_name}.')
-
-        try:
-            systemd_run = [
-                '--',
-                'systemd-run',
-                f'--unit={initial_setup_file_name}',
-                '--quiet',
-                '--pipe',
-                '--wait',
-                '--service-type=exec',
-                '--property=After=network-online.target',
-                '--property=Wants=network-online.target',
-                f'/{initial_setup_file_name}',
-            ]
-
-            systemd_run = exec_jail(jail_name, systemd_run, False)
-        except subprocess.CalledProcessError as e:
-            eprint('Tried to run the following commands inside the jail:')
-            eprint(initial_setup)
-            eprint()
-            eprint(f'{RED}{BOLD}Failed to run initial setup...')
-            eprint(f'You may want to manually run /{initial_setup_file_name} inside the jail for debugging purposes.')
-            eprint(f'Or stop and remove the jail and try again.{NORMAL}')
-
-            return e.returncode
-
-        return_code = systemd_run.returncode
-
-        # Clean up the initial_setup_file_host_path
-        Path(initial_setup_file_host_path).unlink(missing_ok=True)
-        print()
-        print(f'Done with initial setup of jail {jail_name}!')
-        print()
-
-    return return_code
+    return jail.start(
+        '--network-bridge' in config.my_get('systemd_nspawn_user_args', ''),
+        is_cloud_init,
+        initial_setup,
+        start_command
+    )
 
 
 def restart_jail(jail_name):
