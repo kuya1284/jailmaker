@@ -495,11 +495,160 @@ class Chroot:
 
 
 class Jail:
-    def __init__(self, name, rootfs_path):
-        self._jail_name = name
-        self._jail_rootfs_path = rootfs_path
+    def __init__(self, name=None, system_path=None, rootfs_path=None, config=None):
+        self._name = name
+        self._system_path = system_path
+        self._rootfs_path = rootfs_path
+        self._config = config
         self._kill_event = Event()
         self._return_code = 0
+
+
+    @staticmethod
+    def _get_all_jail_names():
+        try:
+            return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
+        except FileNotFoundError:
+            return []
+
+
+    @staticmethod
+    def _get_mount_point(path):
+        """
+        Return the mount point on which the given path resides.
+        """
+        path = path.resolve()
+
+        while not path.is_mount():
+            path = path.parent
+
+        return path
+
+
+    @staticmethod
+    def _create_zfs_dataset(absolute_path):
+        """
+        Create a ZFS dataset inside the Jailmaker directory at the
+        provided absolute path.
+
+        Examples:
+        - /mnt/mypool/jailmaker/jails
+        - /mnt/mypool/jailmaker/jails/newjail
+        """
+        relative_path = get_relative_path_in_jailmaker_dir(absolute_path)
+        dataset_to_create = get_zfs_base_path() / relative_path
+
+        eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
+
+        # subprocess.CalledProcessError will be caught by create_jail()
+        subprocess.run(['zfs', 'create', dataset_to_create], check=True)
+
+
+    @staticmethod
+    def get_lxc_images(is_cloud_variant):
+        """
+        Returns the list of available LXC images to use to create a Jail.
+        """
+        return run_lxc_download_script(is_cloud_variant=is_cloud_variant)
+
+
+    @staticmethod
+    def install_or_uninstall_nvidia_proprietary_driver(**driver_options):
+        """
+        Installs or uninstalls the NVIDIA Proprietary Driver.
+        """
+        action = driver_options.pop('action', None)
+
+        print()
+
+        if action == 'uninstall':
+            if is_nvidia_open_driver_installed():
+                print(f'{YELLOW}NVIDIA Proprietary driver not installed... nothing to do.{NORMAL}')
+                return 0
+
+            backup_driver_file = get_nvidia_open_driver_backup_file()
+
+            if not backup_driver_file.is_file():
+                eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
+                return 1
+
+            print('Restoring the NVIDIA Open Kernel driver...')
+            uninstall_nvidia_modules()
+            toggle_nvidia_drivers_setting(False)
+            toggle_system_resources_dataset(True)
+
+            shutil.move(backup_driver_file, get_nvidia_proprietary_driver_file())
+
+            toggle_system_resources_dataset(False)
+            toggle_nvidia_drivers_setting(True)
+            install_nvidia_modules()
+
+            driver_version = get_nvidia_driver_version()
+            success_msg = 'NVIDIA Open Kernel Driver was restored successfully, but the version could not be determined.'
+
+            if driver_version:
+                success_msg = f'NVIDIA Open Kernel Driver "{driver_version}" was restored successfully.'
+
+            print(success_msg)
+            print()
+
+            return 0
+
+        if parse_version(get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
+            return 1
+
+        if not test_nvidia_gpu_exists():
+            return 1
+
+        # Replace the NVIDIA Open Kernel driver with the NVIDIA Proprietary
+        # driver when applicable
+        if not is_nvidia_open_driver_installed():
+            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
+            return 0
+
+        print('Installing the NVIDIA Proprietary driver...')
+
+        # Make sure the "Install NVIDIA Drivers" configuration setting is
+        # enabled, then install the modules and driver
+        toggle_nvidia_drivers_setting(True)
+        install_nvidia_modules()
+
+        install_nvidia_proprietary_driver()
+
+        driver_version = get_nvidia_driver_version()
+        success_msg = 'NVIDIA Proprietary Driver was installed successfully, but the version could not be determined.'
+
+        if driver_version:
+            success_msg = f'NVIDIA Proprietary Driver "{driver_version}" was installed successfully.'
+
+        print(success_msg)
+        print()
+        return 0
+
+
+    def _add_hook(self, systemd_run_extra_args, hook_command, hook_type):
+        if not hook_command:
+            return
+
+        # Run the command directly if it doesn't start with a shebang
+        if not hook_command.startswith('#!'):
+            systemd_run_extra_args += [f'--property={hook_type}={hook_command}']
+            return
+
+        # Otherwise write a script file and call that
+        hook_file = (self._system_path / f'.{hook_type}').resolve()
+
+        # Only write if contents are different
+        if not hook_file.exists() or hook_file.read_text() != hook_command:
+            print(hook_command, file=hook_file.open('w'))
+
+        hook_file.chmod(0o700)
+        systemd_run_extra_args += [f'--property={hook_type}={systemd_escape_path(hook_file)}']
+
+
+    def _set_system_path(self):
+        self._system_path = get_jail_path(self._name)
 
 
     def _kill(self):
@@ -515,7 +664,7 @@ class Jail:
             self._kill()
             return
 
-        cloud_init_output_file = self._jail_rootfs_path / 'var/log/cloud-init-output.log'
+        cloud_init_output_file = self._rootfs_path / 'var/log/cloud-init-output.log'
         cloud_init_output_file.touch()
         cloud_init_output_file.chmod(0o640)
 
@@ -539,10 +688,10 @@ class Jail:
         except subprocess.CalledProcessError as e:
             dprint(
                 f"""
-                {RED}Failed to start Jail {self._jail_name}...{NORMAL}
+                {RED}Failed to start Jail {self._name}...{NORMAL}
                 In case of a config error, you may fix it with:
 
-                {SCRIPT_NAME} edit {self._jail_name}
+                {SCRIPT_NAME} edit {self._name}
                 """,
                 True
             )
@@ -558,16 +707,16 @@ class Jail:
         Handles the initial setup after Jail is up and running (for the
         first time from a config template)
         """
-        if initial_setup:
+        if not initial_setup:
             return
 
-        if isinstance(initial_setup, str) and not initial_setup.startswith('#!'):
+        if not initial_setup.startswith('#!'):
             initial_setup = f'#!/bin/sh\n{initial_setup}'
 
         with tempfile.NamedTemporaryFile(
             mode='w+t',
             prefix='jlmkr-initial-setup.',
-            dir=self._jail_rootfs_path,
+            dir=self._rootfs_path,
             delete=False
         ) as initial_setup_file:
             # Write a script file to call during initial setup
@@ -594,7 +743,7 @@ class Jail:
                 f'/{initial_setup_file_name}',
             ]
 
-            systemd_run = exec_jail(self._jail_name, systemd_run, False)
+            systemd_run = self.exec(systemd_run, False)
         except subprocess.CalledProcessError as e:
             eprint('Tried to run the following commands inside the jail:')
             eprint(initial_setup)
@@ -611,28 +760,526 @@ class Jail:
         # Clean up the initial_setup_file_host_path
         Path(initial_setup_file_host_path).unlink(missing_ok=True)
         print()
-        print(f'Done with initial setup of jail {self._jail_name}!')
+        print(f'Done with initial setup of jail {self._name}!')
         print()
 
 
-    def start(self, is_bridged_network, is_cloud_init, initial_setup, systemd_command):
+    def _get_create_data(self, create_options):
         """
-        Executes the systemd subprocess in a thread, just in case
-        cloud-init is used so that the output from cloud-init could
-        appear on STDOUT. If cloud-init isn't used, the thread for
-        _tail_cloud_init_log() will be deferred.
+        Returns the data needed to create the jail. The data will be
+        processed and initialized in the order that follows, with the
+        latter options replacing the previous options, essentially
+        giving the latter higher precedence. Options will be read from
+        the following:
+
+        1. Default config (DEFAULT_CONFIG)
+        2. Config template (-c or --config or interactive or STDIN)
+        3. CLI flags (--seccomp, --startup, etc.)
+        4. Interactive inputs (when jail_name is omitted)
         """
+        config = KeyValueParser()
+        config.read_default_string(DEFAULT_CONFIG)
+
+        config_path = create_options.get('config')
+
+        is_interactive = not self._name
+        self._name = ask_jail_name(self._name) if is_interactive else self._name
+
+        if not (isinstance(self._name, str)
+            and is_valid_jail_name_or_hostname(self._name)
+            and is_jail_name_available(self._name)
+        ):
+            return None, None
+
+        init_config_from_template(config, config_path, is_interactive)
+        is_start_now = init_config_from_cli(config, create_options)
+        is_start_now = init_config_from_user_input(
+            config,
+            create_options,
+            self._name,
+            is_interactive,
+            is_start_now
+        )
+
+        return config, is_start_now
+
+
+    def _cleanup(self):
+        """
+        Clean up Jail.
+        """
+        if get_zfs_dataset(self._system_path):
+            eprint(f'Cleaning up: {self._system_path}.')
+
+            remove_zfs_dataset(self._system_path)
+            print()
+            return
+
+        # Workaround for shutil.rmtree() FileNotFoundError race condition,
+        # which should be fixed in Python 3.13
+        #
+        # <https://github.com/python/cpython/issues/73885>
+        # <https://stackoverflow.com/a/70549000>
+        if self._system_path.is_dir():
+            def _onerror(func, path, exc_info):
+                exc_type, exc_value, exc_traceback = exc_info
+
+                if not issubclass(exc_type, FileNotFoundError):
+                    raise exc_value
+
+                if issubclass(exc_type, PermissionError):
+                    # Update the file permissions with the immutable and
+                    # append-only bit cleared
+                    subprocess.run(['chattr', '-i', '-a', path], stderr=subprocess.DEVNULL)
+
+                    # Reattempt the removal
+                    func(path)
+
+            eprint(f'Cleaning up: {self._system_path}.')
+            shutil.rmtree(self._system_path, onerror=_onerror)
+            print()
+
+
+    def create(self, **create_options):
+        print(DISCLAIMER)
+
+        if SCRIPT_DIR_PATH.name != 'jailmaker':
+            dprint(
+                f"""
+                {SCRIPT_NAME} needs to create files.
+                Currently it can not decide if it is safe to create files in:
+                {SCRIPT_DIR_PATH}
+                Please create a dedicated dataset called "jailmaker", store {SCRIPT_NAME} there and try again.
+                """,
+                True
+            )
+
+            return 1
+
+        if not self._get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
+            dprint(
+                f"""
+                {YELLOW}{BOLD}WARNING: BEWARE OF DATA LOSS{NORMAL}
+    
+                {SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
+                Storing it on the boot-pool means losing all jails when updating TrueNAS.
+                Jails will be stored under:
+                {SCRIPT_DIR_PATH}
+                """
+            )
+
+        self._name = create_options.get('jail_name')
+        config, is_start_now = self._get_create_data(create_options)
+
+        if self._name is None:
+            return 1
+
+        self._set_system_path()
+        hostname = config.my_get('hostname')
+        is_cloud_variant = config.my_getboolean('cloud')
+        distro = config.my_get('distro')
+        release = config.my_get('release')
+
+        # Clean up in except, but only when the self._system_path is
+        # finalized; otherwise the wrong directory may be affected
+        try:
+            # Create the dir or dataset where to store the jails
+            if not JAILS_DIR_PATH.exists():
+                if get_zfs_dataset(SCRIPT_DIR_PATH):
+                    # Creating "jails" dataset if "jailmaker" is a ZFS
+                    # dataset
+                    self._create_zfs_dataset(JAILS_DIR_PATH)
+                else:
+                    JAILS_DIR_PATH.mkdir(parents=True, exist_ok=True)
+
+                JAILS_DIR_PATH.chmod(0o755)
+
+            # Creating a dataset for the jail if the jails dir is a dataset
+            if get_zfs_dataset(JAILS_DIR_PATH):
+                self._create_zfs_dataset(self._system_path)
+
+            jail_config_path = get_jail_config_path(self._name)
+            jail_rootfs_path = get_jail_rootfs_path(self._name)
+
+            # Create directory for rootfs
+            jail_rootfs_path.mkdir(parents=True, exist_ok=True)
+
+            # LXC download script needs to write to this file during
+            # installation; however, it will be removed later because it
+            # isn't needed
+            jail_config_path.open('a').close()
+
+            code = run_lxc_download_script(
+                self._name,
+                self._system_path,
+                jail_rootfs_path,
+                distro,
+                release,
+                is_cloud_variant
+            )
+
+            if code != 0:
+                self._cleanup()
+                return code
+
+            # Assuming the name of the jail is "myjail" and the command
+            # "machinectl shell myjail" fails, try the following:
+            #
+            # Stop the jail with:
+            # $ machinectl stop myjail
+            #
+            # And start a shell inside the jail without the --boot
+            # option:
+            # $ systemd-nspawn -q -D jails/myjail/rootfs /bin/sh
+            #
+            # Then set a root password with:
+            # $ passwd
+            # $ exit
+            #
+            # In case of amazonlinux the following may need to be run
+            # first:
+            # $ yum update -y && yum install -y passwd
+            #
+            # Then log in from the host via:
+            # $ machinectl login myjail
+            #
+            # SSH should also be enabled inside the jail to login, but
+            # if
+            # that doesn't work (e.g. for alpine) get a shell via:
+            # $ nsenter -t $(machinectl show myjail -p Leader --value) -a /bin/sh -l
+            #
+            # But alpine jails made with Jailmaker have other issues,
+            # such as not shutting down cleanly via systemctl and
+            # machinectl.
+
+            # Use chroot to correctly resolve absolute /sbin/init
+            # symlink
+            with Chroot(jail_rootfs_path):
+                system_name = Path('/sbin/init').resolve().name
+
+            os_id = get_jail_os_info(self._name).get('ID')
+
+            if system_name != 'systemd' and os_id and os_id != 'nixos':
+                dprint(
+                    f"""
+                    {YELLOW}{BOLD}WARNING: DISTRO NOT SUPPORTED{NORMAL}
+    
+                    Chosen distro appears not to use systemd...
+    
+                    You probably will not get a shell with:
+                    machinectl shell {self._name}
+    
+                    You may get a shell with this command:
+                    nsenter -t $(machinectl show {self._name} -p Leader --value) -a /bin/sh -l
+    
+                    Read about the downsides of nsenter:
+                    https://github.com/systemd/systemd/issues/12785#issuecomment-503019081
+    
+                    {BOLD}Using this distro with {SCRIPT_NAME} is NOT recommended.{NORMAL}
+                    """
+                )
+
+                print('Autostart has been disabled.')
+                print('You need to start this jail manually.')
+                config.my_set('startup', 0)
+                is_start_now = False
+
+            # Remove config files created by systemd
+            (jail_rootfs_path / 'etc/machine-id').unlink(missing_ok=True)
+            (jail_rootfs_path / 'etc/resolv.conf').unlink(missing_ok=True)
+
+            # Enable cloud-init
+            if is_cloud_variant:
+                (jail_rootfs_path / 'etc/cloud/cloud-init.disabled').unlink(missing_ok=True)
+
+                cloud_init = config.my_get('cloud_init') or None
+
+                if isinstance(cloud_init, str):
+                    if not cloud_init.startswith('#cloud-config'):
+                        cloud_init = f'#cloud-config\n\n{cloud_init}'
+
+                    user_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/user-data'
+                    user_data_file.parent.mkdir(parents=True, exist_ok=True)
+                    print(f'Creating user-data file for cloud-init: {user_data_file}.')
+                    print(cloud_init, file=user_data_file.open('w'))
+
+                    manage_hosts_file = jail_rootfs_path / 'etc/cloud/cloud.cfg.d/01_manage_hosts.cfg'
+                    print(f'Creating cloud-init config file for manage_etc_hosts: {manage_hosts_file}.')
+                    print('manage_etc_hosts: true', file=manage_hosts_file.open('w'))
+
+            # Prevent root login failures when logging in with Secure
+            # TTY
+            #
+            # <https://github.com/systemd/systemd/issues/852>
+            terminal_devices = '\n'.join([f'pts/{i}' for i in range(0, 11)])
+            print(terminal_devices, file=(jail_rootfs_path / 'etc/securetty').open('w'))
+
+            # Modify default network settings with a bridged network
+            # setup, but only when not using cloud-init and when
+            # network_dir_path exists.
+            network_dir_path = jail_rootfs_path / 'etc/systemd/network'
+
+            if not is_cloud_variant and network_dir_path.is_dir():
+                user_args = config.my_get('systemd_nspawn_user_args', '')
+                host0_network_file = jail_rootfs_path / 'lib/systemd/network/80-container-host0.network'
+
+                # Check if default host0 network file exists
+                if '--network-bridge' in user_args and host0_network_file.is_file():
+                    # Override the default 80-container-host0.network
+                    # file (by using the same name). This config applies
+                    # when using the --network-bridge option of
+                    # systemd-nspawn Disable LinkLocalAddressing on
+                    # IPv4, or else the container won't get IP address
+                    # via DHCP, but keep it enabled on IPv6, as SLAAC
+                    # and DHCPv6 both require a local-link address to
+                    # function
+                    host0 = host0_network_file.read_text()
+                    host0 = host0.replace('LinkLocalAddressing=yes', 'LinkLocalAddressing=ipv6')
+
+                    print(host0, file=(network_dir_path / '80-container-host0.network').open('w'))
+
+                # Setup DHCP for MACVLAN network interfaces. This config
+                # applies when using the --network-macvlan option of
+                # systemd-nspawn.
+                #
+                # <https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_modern_network_configuration_without_gui>
+                if '--network-macvlan' in user_args:
+                    macvlan_settings = cleandoc(
+                        """
+                        [Match]
+                        Virtualization=container
+                        Name=mv-*
+        
+                        [Network]
+                        DHCP=yes
+                        LinkLocalAddressing=ipv6
+        
+                        [DHCPv4]
+                        UseDNS=true
+                        UseTimezone=true
+                        """
+                    )
+
+                    print(macvlan_settings, file=(network_dir_path / 'mv-dhcp.network').open('w'))
+
+                # Setup DHCP for veth-extra network interfaces. This
+                # config applies when using the --network-veth-extra
+                # option of systemd-nspawn.
+                #
+                # <https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_modern_network_configuration_without_gui>
+                if '--network-veth-extra' in user_args:
+                    veth_extra_settings = cleandoc(
+                        """
+                        [Match]
+                        Virtualization=container
+                        Name=vee-*
+        
+                        [Network]
+                        DHCP=yes
+                        LinkLocalAddressing=ipv6
+        
+                        [DHCPv4]
+                        UseDNS=true
+                        UseTimezone=true
+                        """
+                    )
+
+                    print(veth_extra_settings, file=(network_dir_path / 'vee-dhcp.network').open('w'))
+
+                # Override preset which caused systemd-networkd to be
+                # disabled (e.g. Fedora 39)
+                #
+                # <https://www.freedesktop.org/software/systemd/man/latest/systemd.preset.html>
+                # <https://github.com/lxc/lxc-ci/blob/f632823ecd9b258ed42df40449ec54ed7ef8e77d/images/fedora.yaml#L312C5-L312C38>
+                preset_path = jail_rootfs_path / 'etc/systemd/system-preset'
+                preset_path.mkdir(parents=True, exist_ok=True)
+
+                preset_file = preset_path / '00-jailmaker.preset'
+                print('enable systemd-networkd.service', file=preset_file.open('w'))
+
+            set_hostname(self._name, hostname, jail_rootfs_path, is_cloud_variant)
+
+            with jail_config_path.open('w') as fp:
+                config.my_write(fp)
+
+            jail_config_path.chmod(0o600)
+        except BaseException as error:
+            # Clean up on any exceptions and rethrow
+            self._cleanup()
+            raise error
+
+    # FIXME: Refactor
+        return start_jail(self._name) if is_start_now else 0
+
+
+    def show_status(self, args):
+        """
+        Shows the status of the systemd service wrapping the jail with
+        the given name.
+        """
+        try:
+            machinectl = subprocess.run(['machinectl', 'status', self._name, *args], check=True)
+        except subprocess.CalledProcessError as e:
+            return e.returncode
+
+        return machinectl.returncode
+
+
+    def show_log(self, args):
+        """
+        Shows the log file of the jail with given name.
+        """
+        try:
+            journalctl = ['journalctl', '-u', f'{SHORTNAME}-{self._name}', *args]
+            journalctl = subprocess.run(journalctl, check=True)
+        except subprocess.CalledProcessError as e:
+            return e.returncode
+
+        return journalctl.returncode
+
+
+    def edit(self):
+        """
+        Edit jail with given name.
+        """
+        if not is_valid_jail_name_or_hostname(self._name):
+            return 1
+
+        if is_jail_name_available(self._name, False):
+            eprint(f'A jail with name {self._name} does not exist.')
+            return 1
+
+        jail_config_file = get_jail_config_path(self._name)
+
+        old_config = jail_config_file.read_text()
+
+        try:
+            subprocess.run([get_text_editor(), jail_config_file], check=True)
+        except subprocess.CalledProcessError as e:
+            eprint(f'An error occurred while editing {jail_config_file}.')
+            return e.returncode
+
+        new_config = jail_config_file.read_text()
+
+        if not (jail_is_running(self._name) and new_config != old_config):
+            return 0
+
+        print()
+        prompt = f'{YELLOW}You must restart "{self._name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
+
+        if agree(prompt, 'n'):
+            print()
+            return self.restart()
+
+        print()
+        return 0
+
+
+    def remove(self):
+        """
+        Remove jail with given name.
+        """
+        if not is_valid_jail_name_or_hostname(self._name):
+            return 1
+
+        if is_jail_name_available(self._name, False):
+            eprint(f'A jail with name {self._name} does not exist.')
+            return 1
+
+        self._set_system_path()
+        dataset = get_zfs_dataset(self._system_path)
+
+        if dataset:
+            dprint(
+                f"""
+                {RED}DANGER: THE {BOLD}"{dataset}"{NORMAL}{RED} DATASET IS 
+                GOING TO BE DELETED ALONG WITH ALL ZFS SNAPSHOTS. BACK UP 
+                YOUR DATA BEFORE CONTINUING; PRESS CTRL+C TO ABORT!{NORMAL}
+                """
+            )
+
+        check = input(f'\n{YELLOW}FINAL WARNING: Type "{self._name}" to confirm jail deletion.\n\n{NORMAL}')
+
+        if check != self._name:
+            eprint('Wrong name, nothing happened.')
+            return 1
+
+        print()
+        self._set_system_path()
+        return_code = stop_jail(self._name)
+
+        if return_code != 0:
+            return return_code
+
+        print()
+        self._cleanup()
+        return 0
+
+
+    def start(self, systemd_run_extra_args, systemd_nspawn_extra_args):
+        """
+        Starts jail with given name.
+        """
+        pre_start_hook = self._config.my_get('pre_start_hook')
+        post_start_hook = self._config.my_get('post_start_hook')
+        post_stop_hook = self._config.my_get('post_stop_hook')
+
+        # Add hooks to execute commands on the host before/after
+        # starting and after stopping a jail
+        self._add_hook(systemd_run_extra_args, pre_start_hook, 'ExecStartPre')
+        self._add_hook(systemd_run_extra_args, post_start_hook, 'ExecStartPost')
+        self._add_hook(systemd_run_extra_args, post_stop_hook, 'ExecStopPost')
+
+        is_cloud_init = False
+        initial_setup = ''
+
+        # Only initialize "initial_setup" when creating a new jail (from
+        # a config template), which is determined by the existence of
+        # the Machine ID
+        if not (self._rootfs_path / 'etc/machine-id').exists():
+            is_cloud_init = bool(self._config.my_get('cloud_init', False))
+            initial_setup = self._config.my_get('initial_setup', '')
+
+        if is_cloud_init or initial_setup:
+            # Wait for the Jail's init system to be ready before
+            # executing everything in "initial_setup" or when cloud-init
+            # has finished initializing the Jail
+            systemd_nspawn_extra_args += ['--notify-ready=yes']
+
+        start_command = [
+            'systemd-run',
+            *shlex.split(self._config.my_get('systemd_run_default_args')),
+            *systemd_run_extra_args,
+            '--',
+            'systemd-nspawn',
+            *shlex.split(self._config.my_get('systemd_nspawn_default_args')),
+            *systemd_nspawn_extra_args,
+            *shlex.split(self._config.my_get('systemd_nspawn_user_args')),
+        ]
+
+        dprint(
+            f"""
+            Starting jail {self._name} with the following command:
+    
+            {shlex.join(start_command)}
+            """
+        )
+
         if is_cloud_init or initial_setup:
             print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
 
-            if is_bridged_network:
+            if '--network-bridge' in self._config.my_get('systemd_nspawn_user_args', ''):
                 print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
                 print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
 
             print()
 
+        # Executes the systemd subprocess in a thread, just in case
+        # cloud-init is used so that the output from cloud-init could
+        # appear on STDOUT. If cloud-init isn't used, the thread for
+        # _tail_cloud_init_log() will be deferred.
         log_thread = Thread(target=self._tail_cloud_init_log, args=(is_cloud_init,))
-        start_thread = Thread(target=self._start_jail, args=(systemd_command,))
+        start_thread = Thread(target=self._start_jail, args=(start_command,))
 
         log_thread.start()
         start_thread.start()
@@ -646,6 +1293,192 @@ class Jail:
         self._run_initial_setup(initial_setup)
 
         return self._return_code
+
+
+    def startup(self):
+        """
+        Start all jails that are configured with the startup flag.
+        """
+        is_fail = False
+
+        for jail_name in self._get_all_jail_names():
+# FIXME: Refactor
+            config = parse_config_file(get_jail_config_path(jail_name))
+
+# FIXME: Refactor
+            if config and config.my_getboolean('startup') and start_jail(jail_name) != 0:
+                is_fail = True
+
+        return 1 if is_fail else 0
+
+
+    def stop(self):
+        """
+        Stop jail with given name and wait until stopped.
+        """
+# FIXME: Refactor
+        if not jail_is_running(self._name):
+            return 0
+
+        try:
+            machinectl = subprocess.run(['machinectl', 'poweroff', self._name], check=True)
+        except subprocess.CalledProcessError as e:
+            eprint('Error while stopping jail.')
+            return e.returncode
+
+        print(f'Wait for {self._name} to stop', end='', flush=True)
+
+    # FIXME: Refactor
+        while jail_is_running(self._name):
+            time.sleep(1)
+            print('.', end='', flush=True)
+
+        print()
+        print()
+
+        return machinectl.returncode
+
+
+    def restart(self):
+        """
+        Restart jail with given name.
+        """
+        return_code = stop_jail(self._name)
+
+        if return_code != 0:
+            eprint('Abort restart.')
+            return return_code
+
+        return start_jail(self._name)
+
+
+    def list(self):
+        """
+        List all available and running jails.
+        """
+        jails = {}
+        empty_value_indicator = '-'
+
+        jail_names = self._get_all_jail_names()
+
+        if not jail_names:
+            print('No jails.')
+            return 0
+
+        # Get all jails that are actively running
+        running_machines = []
+
+        try:
+            machinectl = ['machinectl', 'list', '-o', 'json']
+            json_data = subprocess.run(machinectl, capture_output=True, text=True)
+            running_machines = json.loads(json_data.stdout.strip())
+        except subprocess.CalledProcessError as e:
+            eprint(f'Failed to get list of jails: {e}')
+        except json.JSONDecodeError as e:
+            eprint(f'Error parsing JSON: {e}')
+
+        # Index the machines that are running by their name because only
+        # systemd-nspawn machines should be stored
+        running_machines = {
+            item['machine']: item for item in running_machines if item['service'] == 'systemd-nspawn'
+        }
+
+        for jail_name in jail_names:
+            jails[jail_name] = {'name': jail_name, 'running': False}
+            jail = jails[jail_name]
+
+# FIXME: Refactor
+            config = parse_config_file(get_jail_config_path(jail_name))
+
+            if config:
+                jail['startup'] = config.my_getboolean('startup')
+                jail['gpu_intel'] = config.my_getboolean('gpu_passthrough_intel')
+                jail['gpu_nvidia'] = config.my_getboolean('gpu_passthrough_nvidia')
+
+            if jail_name not in running_machines:
+                # Manually parse os-release
+# FIXME: Refactor
+                os_info = get_jail_os_info(jail_name)
+
+                jail['os'] = os_info.get('ID')
+                jail['version'] = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
+
+                continue
+
+            machine = running_machines[jail_name]
+
+            # Augment the jails dict with output from machinectl
+            jail['running'] = True
+            jail['os'] = machine['os'] or None
+            jail['version'] = machine['version'] or None
+            jail['addresses'] = empty_value_indicator
+
+            addresses = machine.get('addresses')
+
+            if not addresses:
+                continue
+
+            addresses = addresses.split('\n')
+            jail['addresses'] = addresses[0] + ('...' if len(addresses) > 1 else '')
+
+# FIXME: Refactor
+        print_table(
+            [
+                'name',
+                'running',
+                'startup',
+                'gpu_intel',
+                'gpu_nvidia',
+                'os',
+                'version',
+                'addresses',
+            ],
+            sorted(jails.values(), key=lambda x: x['name']),
+            empty_value_indicator,
+        )
+
+        return 0
+
+
+# FIXME: Refactor shell_jail to use split_args similar to status, then handle the jail name
+    def shell(self, args):
+        """
+        Opens a shell in the jail with given name.
+        """
+        try:
+            machinectl = subprocess.run(['machinectl', 'shell'] + args, check=True)
+        except subprocess.CalledProcessError as e:
+            return e.returncode
+
+        return machinectl.returncode
+
+
+# FIXME: Break this out into two separate methods so that is_return_code doesn't need to be used
+    def exec(self, cmd, is_return_code=True):
+        """
+        Executes a command in the jail with given name.
+        """
+        systemd_run = [
+            'systemd-run',
+            '--machine',
+            self._name,
+            '--quiet',
+            '--pipe',
+            '--wait',
+            '--collect',
+            '--service-type=exec',
+            *cmd,
+        ]
+
+        try:
+            systemd_run = subprocess.run(systemd_run, check=True)
+        except subprocess.CalledProcessError as e:
+            if not is_return_code:
+                raise e
+
+            return e.returncode
+
+        return systemd_run.returncode if is_return_code else systemd_run
 
 
 def eprint(*args, **kwargs):
@@ -1278,101 +2111,14 @@ def get_nvidia_driver_version():
 
 
 def nvidia_proprietary_driver_install_or_uninstall(**driver_options):
-    action = driver_options.pop('action', None)
-
-    print()
-
-    if action == 'uninstall':
-        if is_nvidia_open_driver_installed():
-            print(f'{YELLOW}NVIDIA Proprietary driver not installed... nothing to do.{NORMAL}')
-            return 0
-
-        backup_driver_file = get_nvidia_open_driver_backup_file()
-
-        if not backup_driver_file.is_file():
-            eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
-            return 1
-
-        print('Restoring the NVIDIA Open Kernel driver...')
-        uninstall_nvidia_modules()
-        toggle_nvidia_drivers_setting(False)
-        toggle_system_resources_dataset(True)
-
-        shutil.move(backup_driver_file, get_nvidia_proprietary_driver_file())
-
-        toggle_system_resources_dataset(False)
-        toggle_nvidia_drivers_setting(True)
-        install_nvidia_modules()
-
-        driver_version = get_nvidia_driver_version()
-        success_msg = 'NVIDIA Open Kernel Driver was restored successfully, but the version could not be determined.'
-
-        if driver_version:
-            success_msg = f'NVIDIA Open Kernel Driver "{driver_version}" was restored successfully.'
-
-        print(success_msg)
-        print()
-
-        return 0
-
-    if parse_version(get_truenas_version()) < parse_version(VERSION_GOLDEYE):
-        print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
-        return 1
-
-    if not test_nvidia_gpu_exists():
-        return 1
-
-    # Replace the NVIDIA Open Kernel driver with the NVIDIA Proprietary
-    # driver when applicable
-    if not is_nvidia_open_driver_installed():
-        print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
-        return 0
-
-    print('Installing the NVIDIA Proprietary driver...')
-
-    # Make sure the "Install NVIDIA Drivers" configuration setting is
-    # enabled, then install the modules and driver
-    toggle_nvidia_drivers_setting(True)
-    install_nvidia_modules()
-
-    install_nvidia_proprietary_driver()
-
-    driver_version = get_nvidia_driver_version()
-    success_msg = 'NVIDIA Proprietary Driver was installed successfully, but the version could not be determined.'
-
-    if driver_version:
-        success_msg = f'NVIDIA Proprietary Driver "{driver_version}" was installed successfully.'
-
-    print(success_msg)
-    print()
-    return 0
+    return Jail().install_or_uninstall_nvidia_proprietary_driver(**driver_options)
 
 
 def exec_jail(jail_name, cmd, is_return_code=True):
     """
     Executes a command in the jail with given name.
     """
-    systemd_run = [
-        'systemd-run',
-        '--machine',
-        jail_name,
-        '--quiet',
-        '--pipe',
-        '--wait',
-        '--collect',
-        '--service-type=exec',
-        *cmd,
-    ]
-
-    try:
-        systemd_run = subprocess.run(systemd_run, check=True)
-    except subprocess.CalledProcessError as e:
-        if not is_return_code:
-            raise e
-
-        return e.returncode
-
-    return systemd_run.returncode if is_return_code else systemd_run
+    return Jail(jail_name).exec(cmd, is_return_code)
 
 
 def status_jail(jail_name, args):
@@ -1380,36 +2126,21 @@ def status_jail(jail_name, args):
     Shows the status of the systemd service wrapping the jail with the
     given name.
     """
-    try:
-        subprocess.run(['machinectl', 'status', jail_name, *args], check=True)
-    except subprocess.CalledProcessError as e:
-        return e.returncode
-
-    return 0
+    return Jail(jail_name).show_status(args)
 
 
 def log_jail(jail_name, args):
     """
     Shows the log file of the jail with given name.
     """
-    try:
-        subprocess.run(['journalctl', '-u', f'{SHORTNAME}-{jail_name}', *args], check=True)
-    except subprocess.CalledProcessError as e:
-        return e.returncode
-
-    return 0
+    return Jail(jail_name).show_log(args)
 
 
 def shell_jail(args):
     """
     Opens a shell in the jail with given name.
     """
-    try:
-        subprocess.run(['machinectl', 'shell'] + args, check=True)
-    except subprocess.CalledProcessError as e:
-        return e.returncode
-
-    return 0
+    return Jail().shell(args)
 
 
 def parse_config_file(jail_config_path):
@@ -1439,26 +2170,6 @@ def systemd_escape_path(path):
     path = map(lambda char: r'\s' if char == ' ' else '\\\\' if char == '\\' else char, str(path))
 
     return ''.join(path)
-
-
-def add_hook(jail_path, systemd_run_extra_args, hook_command, hook_type):
-    if not hook_command:
-        return
-
-    # Run the command directly if it doesn't start with a shebang
-    if not hook_command.startswith('#!'):
-        systemd_run_extra_args += [f'--property={hook_type}={hook_command}']
-        return
-
-    # Otherwise write a script file and call that
-    hook_file = (jail_path / f'.{hook_type}').resolve()
-
-    # Only write if contents are different
-    if not hook_file.exists() or hook_file.read_text() != hook_command:
-        print(hook_command, file=hook_file.open('w'))
-
-    hook_file.chmod(0o700)
-    systemd_run_extra_args += [f'--property={hook_type}={systemd_escape_path(hook_file)}']
 
 
 def set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant):
@@ -1539,9 +2250,6 @@ def start_jail(jail_name):
     is_cloud_variant = config.my_getboolean('cloud')
     hostname = config.my_get('hostname')
     is_seccomp = config.my_getboolean('seccomp')
-    pre_start_hook = config.my_get('pre_start_hook')
-    post_start_hook = config.my_get('post_start_hook')
-    post_stop_hook = config.my_get('post_stop_hook')
     is_gpu_passthrough_intel = config.my_getboolean('gpu_passthrough_intel')
     is_gpu_passthrough_nvidia = config.my_getboolean('gpu_passthrough_nvidia')
 
@@ -1576,12 +2284,6 @@ def start_jail(jail_name):
     #
     # Or pull docker images containing device nodes:
     # $ docker pull oraclelinux@sha256:d49469769e4701925d5145c2676d5a10c38c213802cf13270ec3a12c9c84d643
-
-    # Add hooks to execute commands on the host before/after starting
-    # and after stopping a jail
-    add_hook(jail_path, systemd_run_extra_args, pre_start_hook, 'ExecStartPre')
-    add_hook(jail_path, systemd_run_extra_args, post_start_hook, 'ExecStartPost')
-    add_hook(jail_path, systemd_run_extra_args, post_stop_hook, 'ExecStopPost')
 
     set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
     passthrough_intel(is_gpu_passthrough_intel, systemd_nspawn_extra_args)
@@ -1618,98 +2320,16 @@ def start_jail(jail_name):
         # root
         systemd_run_extra_args += ['--setenv=SYSTEMD_SECCOMP=0']
 
-    is_cloud_init = False
-    initial_setup = None
+    jail = Jail(jail_name, jail_path, jail_rootfs_path, config)
 
-    # Only initialize "initial_setup" when creating a new jail (from a
-    # config template), which is determined by the existence of the
-    # Machine ID
-    if not (jail_rootfs_path / 'etc/machine-id').exists():
-        is_cloud_init = bool(config.my_get('cloud_init', False))
-        initial_setup = config.my_get('initial_setup', None)
-
-    if is_cloud_init or initial_setup:
-        # Wait for the Jail's init system to be ready before executing
-        # everything in "initial_setup" or when cloud-init has finished
-        # initializing the Jail
-        systemd_nspawn_extra_args += ['--notify-ready=yes']
-
-    start_command = [
-        'systemd-run',
-        *shlex.split(config.my_get('systemd_run_default_args')),
-        *systemd_run_extra_args,
-        '--',
-        'systemd-nspawn',
-        *shlex.split(config.my_get('systemd_nspawn_default_args')),
-        *systemd_nspawn_extra_args,
-        *shlex.split(config.my_get('systemd_nspawn_user_args')),
-    ]
-
-    dprint(
-        f"""
-        Starting jail {jail_name} with the following command:
-
-        {shlex.join(start_command)}
-        """
-    )
-
-    jail = Jail(jail_name, jail_rootfs_path)
-
-    return jail.start(
-        '--network-bridge' in config.my_get('systemd_nspawn_user_args', ''),
-        is_cloud_init,
-        initial_setup,
-        start_command
-    )
+    return jail.start(systemd_run_extra_args, systemd_nspawn_extra_args)
 
 
 def restart_jail(jail_name):
     """
     Restart jail with given name.
     """
-    return_code = stop_jail(jail_name)
-
-    if return_code != 0:
-        eprint('Abort restart.')
-        return return_code
-
-    return start_jail(jail_name)
-
-
-def cleanup(jail_path):
-    """
-    Clean up jail.
-    """
-    if get_zfs_dataset(jail_path):
-        eprint(f'Cleaning up: {jail_path}.')
-
-        remove_zfs_dataset(jail_path)
-        print()
-        return
-
-    # Workaround for shutil.rmtree() FileNotFoundError race condition,
-    # which should be fixed in Python 3.13
-    #
-    # <https://github.com/python/cpython/issues/73885>
-    # <https://stackoverflow.com/a/70549000>
-    if jail_path.is_dir():
-        def _onerror(func, path, exc_info):
-            exc_type, exc_value, exc_traceback = exc_info
-
-            if not issubclass(exc_type, FileNotFoundError):
-                raise exc_value
-
-            if issubclass(exc_type, PermissionError):
-                # Update the file permissions with the immutable and
-                # append-only bit cleared
-                subprocess.run(['chattr', '-i', '-a', path], stderr=subprocess.DEVNULL)
-
-                # Reattempt the removal
-                func(path)
-
-        eprint(f'Cleaning up: {jail_path}.')
-        shutil.rmtree(jail_path, onerror=_onerror)
-        print()
+    return Jail(jail_name).restart()
 
 
 def input_with_default(prompt, default):
@@ -1819,7 +2439,10 @@ def run_lxc_download_script(
 
 
 def list_images(cloud):
-    return run_lxc_download_script(is_cloud_variant=cloud)
+    """
+    Returns the list of available LXC images to use to create a Jail.
+    """
+    return Jail().get_lxc_images(cloud)
 
 
 def agree(question, default=None):
@@ -1838,16 +2461,7 @@ def agree(question, default=None):
         eprint('Invalid input. Please type "y" for yes or "n" for no and press enter.')
 
 
-def get_mount_point(path):
-    """
-    Return the mount point on which the given path resides.
-    """
-    path = path.resolve()
 
-    while not path.is_mount():
-        path = path.parent
-
-    return path
 
 
 def get_relative_path_in_jailmaker_dir(absolute_path):
@@ -1892,24 +2506,6 @@ def get_zfs_base_path():
     return Path(zfs_base_path)
 
 
-def create_zfs_dataset(absolute_path):
-    """
-    Create a ZFS dataset inside the Jailmaker directory at the provided
-    absolute path.
-
-    Examples:
-    - /mnt/mypool/jailmaker/jails
-    - /mnt/mypool/jailmaker/jails/newjail
-    """
-    relative_path = get_relative_path_in_jailmaker_dir(absolute_path)
-    dataset_to_create = get_zfs_base_path() / relative_path
-
-    eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
-
-    # subprocess.CalledProcessError will be caught by create_jail()
-    subprocess.run(['zfs', 'create', dataset_to_create], check=True)
-
-
 def remove_zfs_dataset(absolute_path):
     """
     Remove a ZFS dataset inside the Jailmaker directory at the provided
@@ -1930,7 +2526,11 @@ def is_valid_jail_name_or_hostname(name):
     """
     Confirms that the jail name or hostname matches the required format.
     """
-    if re.match(r'^[.a-zA-Z0-9-]{1,64}$', name) and not name.startswith('.') and '..' not in name:
+    if (isinstance(name, str)
+        and re.match(r'^[.a-zA-Z0-9-]{1,64}$', name)
+        and not name.startswith('.')
+        and '..' not in name
+    ):
         return True
 
     dprint(
@@ -2286,41 +2886,7 @@ def init_config_from_user_input(config, create_options, jail_name, is_interactiv
     return is_start_now
 
 
-def get_create_data(create_options):
-    """
-    Returns the data needed to create the jail. The data will be
-    processed and initialized in the order that follows, with the latter
-    options replacing the previous options, essentially giving the
-    latter higher precedence. Options will be read from the following:
 
-    1. Default config (DEFAULT_CONFIG)
-    2. Config template (-c or --config or interactive or STDIN)
-    3. CLI flags (--seccomp, --startup, etc.)
-    4. Interactive inputs (when jail_name is omitted)
-    """
-    config = KeyValueParser()
-    config.read_default_string(DEFAULT_CONFIG)
-
-    config_path = create_options.get('config')
-
-    jail_name = create_options.get('jail_name')
-    is_interactive = not jail_name
-    jail_name = ask_jail_name(jail_name) if is_interactive else jail_name
-
-    if not (is_valid_jail_name_or_hostname(jail_name) and is_jail_name_available(jail_name)):
-        return None, None, None
-
-    init_config_from_template(config, config_path, is_interactive)
-    is_start_now = init_config_from_cli(config, create_options)
-    is_start_now = init_config_from_user_input(
-        config,
-        create_options,
-        jail_name,
-        is_interactive,
-        is_start_now
-    )
-
-    return jail_name, config, is_start_now
 
 
 def get_jail_os_info(jail_name):
@@ -2342,266 +2908,7 @@ def get_jail_os_info(jail_name):
 
 
 def create_jail(**create_options):
-    print(DISCLAIMER)
-
-    if SCRIPT_DIR_PATH.name != 'jailmaker':
-        dprint(
-            f"""
-            {SCRIPT_NAME} needs to create files.
-            Currently it can not decide if it is safe to create files in:
-            {SCRIPT_DIR_PATH}
-            Please create a dedicated dataset called "jailmaker", store {SCRIPT_NAME} there and try again.
-            """,
-            True
-        )
-
-        return 1
-
-    if not get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
-        dprint(
-            f"""
-            {YELLOW}{BOLD}WARNING: BEWARE OF DATA LOSS{NORMAL}
-
-            {SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
-            Storing it on the boot-pool means losing all jails when updating TrueNAS.
-            Jails will be stored under:
-            {SCRIPT_DIR_PATH}
-            """
-        )
-
-    jail_name, config, is_start_now = get_create_data(create_options)
-
-    if jail_name is None:
-        return 1
-
-    jail_path = get_jail_path(jail_name)
-    hostname = config.my_get('hostname')
-    is_cloud_variant = config.my_getboolean('cloud')
-    distro = config.my_get('distro')
-    release = config.my_get('release')
-
-    # Clean up in except, but only when the jail_path is finalized;
-    # otherwise the wrong directory may be affected
-    try:
-        # Create the dir or dataset where to store the jails
-        if not JAILS_DIR_PATH.exists():
-            if get_zfs_dataset(SCRIPT_DIR_PATH):
-                # Creating "jails" dataset if "jailmaker" is a ZFS
-                # dataset
-                create_zfs_dataset(JAILS_DIR_PATH)
-            else:
-                JAILS_DIR_PATH.mkdir(parents=True, exist_ok=True)
-
-            JAILS_DIR_PATH.chmod(0o755)
-
-        # Creating a dataset for the jail if the jails dir is a dataset
-        if get_zfs_dataset(JAILS_DIR_PATH):
-            create_zfs_dataset(jail_path)
-
-        jail_config_path = get_jail_config_path(jail_name)
-        jail_rootfs_path = get_jail_rootfs_path(jail_name)
-
-        # Create directory for rootfs
-        jail_rootfs_path.mkdir(parents=True, exist_ok=True)
-
-        # LXC download script needs to write to this file during
-        # installation; however, it will be removed later because it
-        # isn't needed
-        jail_config_path.open('a').close()
-
-        code = run_lxc_download_script(
-            jail_name,
-            jail_path,
-            jail_rootfs_path,
-            distro,
-            release,
-            is_cloud_variant
-        )
-
-        if code != 0:
-            cleanup(jail_path)
-            return code
-
-        # Assuming the name of the jail is "myjail" and the command
-        # "machinectl shell myjail" fails, try the following:
-        #
-        # Stop the jail with:
-        # $ machinectl stop myjail
-        #
-        # And start a shell inside the jail without the --boot option:
-        # $ systemd-nspawn -q -D jails/myjail/rootfs /bin/sh
-        #
-        # Then set a root password with:
-        # $ passwd
-        # $ exit
-        #
-        # In case of amazonlinux the following may need to be run first:
-        # $ yum update -y && yum install -y passwd
-        #
-        # Then log in from the host via:
-        # $ machinectl login myjail
-        #
-        # SSH should also be enabled inside the jail to login, but  if
-        # that doesn't work (e.g. for alpine) get a shell via:
-        # $ nsenter -t $(machinectl show myjail -p Leader --value) -a /bin/sh -l
-        #
-        # But alpine jails made with Jailmaker have other issues, such
-        # as not shutting down cleanly via systemctl and machinectl.
-
-        # Use chroot to correctly resolve absolute /sbin/init symlink
-        with Chroot(jail_rootfs_path):
-            system_name = Path('/sbin/init').resolve().name
-
-        os_id = get_jail_os_info(jail_name).get('ID')
-
-        if system_name != 'systemd' and os_id and os_id != 'nixos':
-            dprint(
-                f"""
-                {YELLOW}{BOLD}WARNING: DISTRO NOT SUPPORTED{NORMAL}
-
-                Chosen distro appears not to use systemd...
-
-                You probably will not get a shell with:
-                machinectl shell {jail_name}
-
-                You may get a shell with this command:
-                nsenter -t $(machinectl show {jail_name} -p Leader --value) -a /bin/sh -l
-
-                Read about the downsides of nsenter:
-                https://github.com/systemd/systemd/issues/12785#issuecomment-503019081
-
-                {BOLD}Using this distro with {SCRIPT_NAME} is NOT recommended.{NORMAL}
-                """
-            )
-
-            print('Autostart has been disabled.')
-            print('You need to start this jail manually.')
-            config.my_set('startup', 0)
-            is_start_now = False
-
-        # Remove config files created by systemd
-        (jail_rootfs_path / 'etc/machine-id').unlink(missing_ok=True)
-        (jail_rootfs_path / 'etc/resolv.conf').unlink(missing_ok=True)
-
-        # Enable cloud-init
-        if is_cloud_variant:
-            (jail_rootfs_path / 'etc/cloud/cloud-init.disabled').unlink(missing_ok=True)
-
-            cloud_init = config.my_get('cloud_init') or None
-
-            if cloud_init:
-                if not cloud_init.startswith('#cloud-config'):
-                    cloud_init = f'#cloud-config\n\n{cloud_init}'
-
-                user_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/user-data'
-                user_data_file.parent.mkdir(parents=True, exist_ok=True)
-                print(f'Creating user-data file for cloud-init: {user_data_file}.')
-                print(cloud_init, file=user_data_file.open('w'))
-
-                manage_hosts_file = jail_rootfs_path / 'etc/cloud/cloud.cfg.d/01_manage_hosts.cfg'
-                print(f'Creating cloud-init config file for manage_etc_hosts: {manage_hosts_file}.')
-                print('manage_etc_hosts: true', file=manage_hosts_file.open('w'))
-
-        # Prevent root login failures when logging in with Secure TTY
-        #
-        # <https://github.com/systemd/systemd/issues/852>
-        terminal_devices = '\n'.join([f'pts/{i}' for i in range(0, 11)])
-        print(terminal_devices, file=(jail_rootfs_path / 'etc/securetty').open('w'))
-
-        # Modify default network settings with a bridged network setup,
-        # but only when not using cloud-init and when network_dir_path
-        # exists.
-        network_dir_path = jail_rootfs_path / 'etc/systemd/network'
-
-        if not is_cloud_variant and network_dir_path.is_dir():
-            user_args = config.my_get('systemd_nspawn_user_args', '')
-            host0_network_file = jail_rootfs_path / 'lib/systemd/network/80-container-host0.network'
-
-            # Check if default host0 network file exists
-            if '--network-bridge' in user_args and host0_network_file.is_file():
-                # Override the default 80-container-host0.network file
-                # (by using the same name). This config applies when
-                # using the --network-bridge option of systemd-nspawn
-                # Disable LinkLocalAddressing on IPv4, or else the
-                # container won't get IP address via DHCP, but keep it
-                # enabled on IPv6, as SLAAC and DHCPv6 both require a
-                # local-link address to function
-                host0 = host0_network_file.read_text()
-                host0 = host0.replace('LinkLocalAddressing=yes', 'LinkLocalAddressing=ipv6')
-
-                print(host0, file=(network_dir_path / '80-container-host0.network').open('w'))
-
-            # Setup DHCP for MACVLAN network interfaces. This config
-            # applies when using the --network-macvlan option of
-            # systemd-nspawn.
-            #
-            # <https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_modern_network_configuration_without_gui>
-            if '--network-macvlan' in user_args:
-                macvlan_settings = cleandoc(
-                    """
-                    [Match]
-                    Virtualization=container
-                    Name=mv-*
-    
-                    [Network]
-                    DHCP=yes
-                    LinkLocalAddressing=ipv6
-    
-                    [DHCPv4]
-                    UseDNS=true
-                    UseTimezone=true
-                    """
-                )
-
-                print(macvlan_settings, file=(network_dir_path / 'mv-dhcp.network').open('w'))
-
-            # Setup DHCP for veth-extra network interfaces. This config
-            # applies when using the --network-veth-extra option of
-            # systemd-nspawn.
-            #
-            # <https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_modern_network_configuration_without_gui>
-            if '--network-veth-extra' in user_args:
-                veth_extra_settings = cleandoc(
-                    """
-                    [Match]
-                    Virtualization=container
-                    Name=vee-*
-    
-                    [Network]
-                    DHCP=yes
-                    LinkLocalAddressing=ipv6
-    
-                    [DHCPv4]
-                    UseDNS=true
-                    UseTimezone=true
-                    """
-                )
-
-                print(veth_extra_settings, file=(network_dir_path / 'vee-dhcp.network').open('w'))
-
-            # Override preset which caused systemd-networkd to be
-            # disabled (e.g. Fedora 39)
-            #
-            # <https://www.freedesktop.org/software/systemd/man/latest/systemd.preset.html>
-            # <https://github.com/lxc/lxc-ci/blob/f632823ecd9b258ed42df40449ec54ed7ef8e77d/images/fedora.yaml#L312C5-L312C38>
-            preset_path = jail_rootfs_path / 'etc/systemd/system-preset'
-            preset_path.mkdir(parents=True, exist_ok=True)
-
-            preset_file = preset_path / '00-jailmaker.preset'
-            print('enable systemd-networkd.service', file=preset_file.open('w'))
-
-        set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
-
-        with jail_config_path.open('w') as fp:
-            config.my_write(fp)
-
-        jail_config_path.chmod(0o600)
-    except BaseException as error:
-        # Clean up on any exceptions and rethrow
-        cleanup(jail_path)
-        raise error
-
-    return start_jail(jail_name) if is_start_now else 0
+    return Jail().create(**create_options)
 
 
 def jail_is_running(jail_name):
@@ -2617,102 +2924,21 @@ def edit_jail(jail_name):
     """
     Edit jail with given name.
     """
-    if not is_valid_jail_name_or_hostname(jail_name):
-        return 1
-
-    if is_jail_name_available(jail_name, False):
-        eprint(f'A jail with name {jail_name} does not exist.')
-        return 1
-
-    jail_config_file = get_jail_config_path(jail_name)
-
-    old_config = jail_config_file.read_text()
-
-    try:
-        subprocess.run([get_text_editor(), jail_config_file], check=True)
-    except subprocess.CalledProcessError as e:
-        eprint(f'An error occurred while editing {jail_config_file}.')
-        return e.returncode
-
-    new_config = jail_config_file.read_text()
-
-    if not (jail_is_running(jail_name) and new_config != old_config):
-        return 0
-
-    print()
-    prompt = f'{YELLOW}You must restart "{jail_name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
-
-    if agree(prompt, 'n'):
-        print()
-        return restart_jail(jail_name)
-
-    print()
-    return 0
+    return Jail(jail_name).edit()
 
 
 def stop_jail(jail_name):
     """
     Stop jail with given name and wait until stopped.
     """
-    if not jail_is_running(jail_name):
-        return 0
-
-    try:
-        subprocess.run(['machinectl', 'poweroff', jail_name], check=True)
-    except subprocess.CalledProcessError as e:
-        eprint('Error while stopping jail.')
-        return e.returncode
-
-    print(f'Wait for {jail_name} to stop', end='', flush=True)
-
-    while jail_is_running(jail_name):
-        time.sleep(1)
-        print('.', end='', flush=True)
-
-    print()
-    print()
-
-    return 0
+    return Jail(jail_name).stop()
 
 
 def remove_jail(jail_name):
     """
     Remove jail with given name.
     """
-    if not is_valid_jail_name_or_hostname(jail_name):
-        return 1
-
-    if is_jail_name_available(jail_name, False):
-        eprint(f'A jail with name {jail_name} does not exist.')
-        return 1
-
-    dataset = get_zfs_dataset(get_jail_path(jail_name))
-
-    if dataset:
-        dprint(
-            f"""
-            {RED}DANGER: THE {BOLD}"{dataset}"{NORMAL}{RED} DATASET IS 
-            GOING TO BE DELETED ALONG WITH ALL ZFS SNAPSHOTS. BACK UP 
-            YOUR DATA BEFORE CONTINUING; PRESS CTRL+C TO ABORT!{NORMAL}
-            """
-        )
-
-    check = input(f'\n{YELLOW}FINAL WARNING: Type "{jail_name}" to confirm jail deletion.\n\n{NORMAL}')
-
-    if check != jail_name:
-        eprint('Wrong name, nothing happened.')
-        return 1
-
-    print()
-    jail_path = get_jail_path(jail_name)
-    return_code = stop_jail(jail_name)
-
-    if return_code != 0:
-        return return_code
-
-    print()
-    cleanup(jail_path)
-    return 0
+    return Jail(jail_name).remove()
 
 
 def print_table(header, list_of_objects, empty_value_indicator):
@@ -2736,108 +2962,18 @@ def print_table(header, list_of_objects, empty_value_indicator):
         print(' '.join(str(obj.get(hdr)).ljust(widths[hdr]) for hdr in header))
 
 
-def get_all_jail_names():
-    try:
-        return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
-    except FileNotFoundError:
-        return []
-
-
 def list_jails():
     """
     List all available and running jails.
     """
-    jails = {}
-    empty_value_indicator = '-'
-
-    jail_names = get_all_jail_names()
-
-    if not jail_names:
-        print('No jails.')
-        return 0
-
-    # Get all jails that are actively running
-    running_machines = []
-
-    try:
-        machinectl = ['machinectl', 'list', '-o', 'json']
-        json_data = subprocess.run(machinectl, capture_output=True, text=True)
-        running_machines = json.loads(json_data.stdout.strip())
-    except subprocess.CalledProcessError as e:
-        eprint(f'Failed to get list of jails: {e}')
-    except json.JSONDecodeError as e:
-        eprint(f'Error parsing JSON: {e}')
-
-    # Index the machines that are running by their name because only
-    # systemd-nspawn machines should be stored
-    running_machines = {
-        item['machine']: item for item in running_machines if item['service'] == 'systemd-nspawn'
-    }
-
-    for jail_name in jail_names:
-        jails[jail_name] = {'name': jail_name, 'running': False}
-        jail = jails[jail_name]
-
-        config = parse_config_file(get_jail_config_path(jail_name))
-
-        if config:
-            jail['startup'] = config.my_getboolean('startup')
-            jail['gpu_intel'] = config.my_getboolean('gpu_passthrough_intel')
-            jail['gpu_nvidia'] = config.my_getboolean('gpu_passthrough_nvidia')
-
-        if jail_name not in running_machines:
-            # Manually parse os-release
-            os_info = get_jail_os_info(jail_name)
-
-            jail['os'] = os_info.get('ID')
-            jail['version'] = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
-
-            continue
-
-        machine = running_machines[jail_name]
-
-        # Augment the jails dict with output from machinectl
-        jail['running'] = True
-        jail['os'] = machine['os'] or None
-        jail['version'] = machine['version'] or None
-        jail['addresses'] = empty_value_indicator
-
-        addresses = machine.get('addresses')
-
-        if not addresses:
-            continue
-
-        addresses = addresses.split('\n')
-        jail['addresses'] = addresses[0] + ('...' if len(addresses) > 1 else '')
-
-    print_table(
-        [
-            'name',
-            'running',
-            'startup',
-            'gpu_intel',
-            'gpu_nvidia',
-            'os',
-            'version',
-            'addresses',
-        ],
-        sorted(jails.values(), key=lambda x: x['name']),
-        empty_value_indicator,
-    )
-
-    return 0
+    return Jail().list()
 
 
 def startup_jails():
-    is_fail = False
-
-    for jail_name in get_all_jail_names():
-        config = parse_config_file(get_jail_config_path(jail_name))
-
-        if config and config.my_getboolean('startup') and start_jail(jail_name) != 0:
-            is_fail = True
-
-    return 1 if is_fail else 0
+    """
+    Start all jails that are configured with the startup flag.
+    """
+    return Jail().startup()
 
 
 def split_at_string(lst, string):
