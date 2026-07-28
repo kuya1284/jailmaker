@@ -39,25 +39,25 @@ from textwrap import dedent
 from threading import Thread, Event
 
 DEFAULT_CONFIG = """
-# Toggle the startup flag to control the jails that should be started 
+# Toggle the startup flag to control the Jails that should be started 
 # when the host OS boots up 
 startup=0
 
 # Toggle cloud-init; this setting will be used to determine the Linux 
-# variant to download when creating a new jail, as well as to determine
+# variant to download when creating a new Jail, as well as to determine
 # how the hostname should be initialized/updated whenever the setting is 
 # changed
 cloud=0
 
-# Set a custom internal hostname inside the jail or leave empty to 
-# automatically use the jail's name for the hostname
+# Set a custom internal hostname inside the Jail or leave empty to 
+# automatically use the Jail's name for the hostname
 hostname=
 
 # Toggle Secure Computing Mode (seccomp); disabling seccomp 
 # filtering improves performance but at the expense of security
 seccomp=1
 
-# Linux Distro and release to use when creating a new jail
+# Linux Distro and release to use when creating a new Jail
 distro=debian
 release=bookworm
 
@@ -67,7 +67,7 @@ gpu_passthrough_nvidia=0
 
 # Below you may add additional systemd-nspawn flags behind
 # systemd_nspawn_user_args=
-# To mount host storage in the jail, you may add: --bind='/mnt/pool/dataset:/home'
+# To mount host storage in the Jail, you may add: --bind='/mnt/pool/dataset:/home'
 # To readonly mount host storage, you may add: --bind-ro=/etc/certificates
 # To use macvlan networking add: --network-macvlan=eno1 --resolv-conf=bind-host
 # To use bridge networking add: --network-bridge=br1 --resolv-conf=bind-host
@@ -99,7 +99,7 @@ cloud_init=
 #   package_update: true
 #   package_upgrade: true
 
-# Specify command/script to run on the HOST before starting the jail. 
+# Specify command/script to run on the HOST before starting the Jail. 
 # For example, load kernel modules and config kernel settings. Some of
 # the commands here could also be handled by cloud_init option as well.
 pre_start_hook=
@@ -112,7 +112,7 @@ pre_start_hook=
 #   echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
 #   echo 1 > /proc/sys/net/bridge/bridge-nf-call-ip6tables
 
-# Specify command/script to run on the HOST after starting the jail
+# Specify command/script to run on the HOST after starting the Jail
 # For example to attach to multiple bridge interfaces
 # when using --network-veth-extra=ve-myjail-1:veth1
 post_start_hook=
@@ -123,12 +123,12 @@ post_start_hook=
 #   ip link set dev ve-myjail-1 master br2
 #   ip link set dev ve-myjail-1 up
 
-# Specify a command/script to run on the HOST after stopping the jail
+# Specify a command/script to run on the HOST after stopping the Jail
 post_stop_hook=
 # post_stop_hook=echo 'POST_STOP_HOOK_EXAMPLE'
 
 # Specify command/script to run IN THE JAIL on the first start (once
-# networking is ready in the jail). Useful to install packages on top of
+# networking is ready in the Jail). Useful to install packages on top of
 # the base rootfs. The cloud_init option may be used instead of Linux 
 # distros that support cloud-init.
 initial_setup=
@@ -161,20 +161,21 @@ systemd_nspawn_default_args=
 # Use TasksMax=infinity since this is what Docker does:
 # <https://github.com/docker/engine/blob/master/contrib/init/systemd/docker.service>
 #
-# Use SYSTEMD_NSPAWN_LOCK=0; otherwise jail won't start after a shutdown
+# Use SYSTEMD_NSPAWN_LOCK=0; otherwise Jail won't start after a shutdown
 #
 # Would give "directory tree currently busy" error and I'd have to run
 # `rm /run/systemd/nspawn/locks/*` and remove the .lck file from
 # jail_path
 #
 # Disabling locking isn't a big deal as systemd-nspawn will prevent
-# starting a container with the same name anyway: as long as jails are
+# starting a container with the same name anyway: as long as Jails are
 # being started using this script, it won't be possible to start the
-# same jail twice
+# same Jail twice
 #
 # Always add --bind-ro=/sys/module to make lsmod happy
 # <https://manpages.debian.org/bookworm/manpages/sysfs.5.en.html>
 
+# FIXME:  Move some of these constants to their respective classes below
 DOWNLOAD_SCRIPT_DIGEST = '645ba65a8846a2f402fc8bd870029b95fbcd3128e3046cd55642d577652cb0a0'
 DOWNLOAD_SCRIPT_URL = 'https://raw.githubusercontent.com/Jip-Hop/lxc/b24d2d45b3875b013131b480e61c93b6fb8ea70c/templates/lxc-download.in'
 MULTIARCH_ROOT_PATH = '/usr/lib/x86_64-linux-gnu'
@@ -412,7 +413,7 @@ class KeyValueParser(configparser.ConfigParser):
 
     def my_set(self, option, value):
         """
-        Sets value for specified option key
+        Sets value for specified option key.
         """
         if isinstance(value, bool):
             value = str(int(value))
@@ -426,7 +427,7 @@ class KeyValueParser(configparser.ConfigParser):
 
     def my_get(self, option, fallback=_UNSET):
         """
-        Returns the value for specified option key
+        Returns the value for specified option key.
         """
         value = super().get(self._section_name, option, fallback=fallback)
 
@@ -447,7 +448,8 @@ class KeyValueParser(configparser.ConfigParser):
 
     def my_getboolean(self, option, fallback=_UNSET):
         """
-        Returns the value type-casted to boolean for specified option key
+        Returns the value type-casted to boolean for specified option
+        key.
         """
         return super().getboolean(self._section_name, option, fallback=fallback)
 
@@ -505,6 +507,9 @@ class Message:
 
     @staticmethod
     def dprint(message, is_error=False):
+        """
+        Print to stderr with dedentation.
+        """
         message = dedent(message)
 
         if is_error:
@@ -561,13 +566,15 @@ class System:
         """
         os_version = Path('/etc/version')
 
+# FIXME: Refactor... this should not use nvidia_fail()
         if not os_version.exists():
-            nvidia_fail(f'Failed to determine TrueNAS because "/etc/version" is missing')
+            GPU.nvidia_fail(f'Failed to determine TrueNAS because "/etc/version" is missing')
 
         os_version = os_version.read_text()
 
+# FIXME: Refactor... this should not use nvidia_fail()
         if not os_version:
-            nvidia_fail('Failed to determine TrueNAS version')
+            GPU.nvidia_fail('Failed to determine TrueNAS version')
 
         return os_version
 
@@ -683,8 +690,8 @@ class System:
     @staticmethod
     def remove_zfs_dataset(jail_path):
         """
-        Remove a ZFS dataset inside the Jailmaker directory at the provided
-        absolute path.
+        Remove a ZFS dataset inside the Jailmaker directory at the
+        provided absolute path.
 
         Example: /mnt/mypool/jailmaker/jails/oldjail
         """
@@ -703,6 +710,7 @@ class System:
         Toggles the TrueNAS Unix System Resources (/usr) dataset to be
         editable or read-only.
         """
+# FIXME: This should not use nvidia_fail()
         try:
             zfs_list = 'zfs list -H -o name /usr'
             zfs_list = subprocess.run(zfs_list, check=True, shell=True, capture_output=True)
@@ -714,16 +722,17 @@ class System:
                 subprocess.run(['zfs', 'set', f'readonly={readonly}', usr_dataset], check=True)
             except subprocess.CalledProcessError as e:
                 action = 'editable' if is_editable else 'read-only'
-                nvidia_fail(f'Failed to toggle /usr dataset to {action}: {e}')
+                GPU.nvidia_fail(f'Failed to toggle /usr dataset to {action}: {e}')
 
         except subprocess.CalledProcessError as e:
-            nvidia_fail(f'Failed to get /usr dataset: {e}')
+            GPU.nvidia_fail(f'Failed to get /usr dataset: {e}')
 
 
     @staticmethod
     def toggle_nvidia_drivers_setting(is_enable):
         """
-        Enables/disables the "Install NVIDIA Drivers" configuration setting.
+        Enables/disables the "Install NVIDIA Drivers" configuration
+        setting.
         """
         # Just continue if the driver is already installed
         if is_enable and shutil.which('nvidia-smi'):
@@ -736,8 +745,9 @@ class System:
 
             subprocess.run(midclt, check=True, shell=True, stdout=subprocess.DEVNULL)
         except subprocess.CalledProcessError as e:
+# FIXME: Should this still be calling nvidia_fail()?
             enable_or_disable = 'enable' if is_enable else 'disable'
-            nvidia_fail(f'Failed to {enable_or_disable} NVIDIA driver: {e}')
+            GPU.nvidia_fail(f'Failed to {enable_or_disable} NVIDIA driver: {e}')
 
         # Wait for the change to take effect
         time.sleep(1)
@@ -824,6 +834,481 @@ class Downloader:
         return True
 
 
+class GPU:
+    @staticmethod
+    def intel_fail(error_msg):
+        """
+        Print custom Intel error to stderr and exit.
+        """
+        extra_msg = 'disable the "gpu_passthrough_intel" setting if the problem persists'
+
+        Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
+
+    @staticmethod
+    def nvidia_fail(error_msg):
+        """
+        Print custom NVIDIA error to stderr and exit.
+        """
+        extra_msg = 'disable the "gpu_passthrough_nvidia" setting if the problem persists'
+
+        Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
+
+
+    @staticmethod
+    def test_intel_driver():
+        """
+        Runs "intel_gpu_frequency" to test the Intel driver, to make
+        sure an actual Intel GPU exists and that the driver is
+        installed.
+        """
+        try:
+            subprocess.run(
+                'intel_gpu_frequency',
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+        except subprocess.CalledProcessError as e:
+            GPU.intel_fail(f'Failed to test Intel driver using intel_gpu_frequency: {e}')
+
+
+    @staticmethod
+    def run_nvidia_smi_command(nvidia_smi_args, is_output=False):
+        """
+        Runs the NVIDIA System Management Interface program
+
+        <https://docs.nvidia.com/deploy/nvidia-smi/index.html>
+        """
+        return subprocess.run(['nvidia-smi'] + nvidia_smi_args, check=True, capture_output=is_output)
+
+
+    @staticmethod
+    def get_nvidia_smi_response(nvidia_smi_args):
+        """
+        Runs the NVIDIA System Management Interface program and returns
+        the response
+
+        <https://docs.nvidia.com/deploy/nvidia-smi/index.html>
+        """
+        smi = GPU.run_nvidia_smi_command(nvidia_smi_args, True)
+
+        return smi.stdout.decode().strip()
+
+
+    @staticmethod
+    def test_nvidia_driver():
+        """
+        Runs "nvidia-smi" to test the NVIDIA driver, which needs to run
+        successfully, otherwise "nvidia-container-cli list" will fail as
+        well.
+        """
+        try:
+            GPU.run_nvidia_smi_command(['-f', '/dev/null'])
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to test NVIDIA driver using nvidia-smi: {e}')
+
+
+    @staticmethod
+    def test_nvidia_gpu_exists():
+        """
+        Does the system actually have an NVIDIA GPU installed?
+        """
+        lspci = 'lspci -k | grep -E "VGA|3D|Display" | grep -i nvidia'
+        lspci = subprocess.run(lspci, shell=True, capture_output=True)
+
+        if not lspci.stdout.decode().strip():
+            Message.eprint('No NVIDIA GPU detected')
+            return False
+
+        if lspci.stderr:
+            Message.eprint(lspci.stderr.decode())
+            return False
+
+        return True
+
+
+    @staticmethod
+    def is_nvidia_proprietary_driver_required():
+        """
+        Does the NVIDIA Proprietary driver need to be installed? The
+        NVIDIA Open Kernel driver is only applicable to Turing models
+        and newer. This is determined by checking if the GPU's Compute
+        Capability is 7.5 or higher. Anything less than this value will
+        require the NVIDIA Open Kernel driver to be replaced with the
+        Proprietary driver on TrueNAS CE Goldeye (25.10) and newer.
+
+        <https://developer.nvidia.com/blog/nvidia-releases-open-source-gpu-kernel-modules/#which_gpus_are_supported_by_open_gpu_kernel_modules>
+        <https://github.com/NVIDIA/open-gpu-kernel-modules?tab=readme-ov-file#compatible-gpus>
+        <https://docs.nvidia.com/cuda/archive/12.6.2/cuda-c-programming-guide/index.html#compute-capability>
+        <https://developer.nvidia.com/cuda/gpus>
+        <https://leimao.github.io/blog/NVIDIA-GPU-Compute-Capability>
+        """
+        # Short-circuit because TrueNAS CE versions below Goldeye
+        # already include the NVIDIA Proprietary driver
+        if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+            return False
+
+        # Was the Open Kernel driver already replaced with the
+        # Proprietary driver?
+        if not GPU.is_nvidia_open_driver_installed():
+            return False
+
+        compute_capability = None
+
+        try:
+            nvidia_smi_args = ['--query-gpu=compute_cap', '--format=csv,noheader']
+            compute_capability = GPU.get_nvidia_smi_response(nvidia_smi_args)
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to determine NVIDIA Compute Capability: {e}')
+
+        return compute_capability and float(compute_capability) < 7.5
+
+
+    @staticmethod
+    def is_nvidia_open_driver_installed():
+        """
+        Is the NVIDIA Open Kernel driver installed?
+        """
+        driver_version_file = Path('/proc/driver/nvidia/version')
+
+        if not driver_version_file.exists():
+            GPU.nvidia_fail('NVIDIA driver missing')
+
+        return 'Open Kernel' in driver_version_file.read_text()
+
+
+    @staticmethod
+    def get_nvidia_open_driver_backup_file():
+        """
+        Returns the NVIDIA Open Kernel driver backup file as a Path
+        object.
+        """
+        os_version = System.get_truenas_version()
+
+        return Path(f'{SYSEXT_PATH}/nvidia-open-truenas-{os_version}.raw')
+
+
+    @staticmethod
+    def get_nvidia_proprietary_driver_file():
+        """
+        Returns the NVIDIA Proprietary driver file as a Path object.
+        """
+        return Path(f'{SYSEXT_PATH}/nvidia.raw')
+
+
+    @staticmethod
+    def install_nvidia_modules():
+        """
+        Loads the NVIDIA Unified Virtual Memory kernel module, which
+        will automatically load all other modules that are needed.
+        """
+        nvidia_uvm = 'nvidia-current-uvm'
+
+        try:
+            subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
+        except subprocess.CalledProcessError:
+            nvidia_uvm = 'nvidia-uvm'
+
+            try:
+                subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
+            except subprocess.CalledProcessError as e:
+                GPU.nvidia_fail(f'Failed to identify NVIDIA Unified Virtual Memory module: {e}')
+
+        try:
+            subprocess.run(['modprobe', nvidia_uvm], check=True)
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to load NVIDIA Unified Virtual Memory module: {e}')
+
+
+    @staticmethod
+    def uninstall_nvidia_modules():
+        """
+        Uninstalls all NVIDIA kernel modules.
+        """
+        nvidia_uvm = 'nvidia-current-uvm'
+
+        try:
+            subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
+        except subprocess.CalledProcessError:
+            nvidia_uvm = 'nvidia-uvm'
+
+            try:
+                subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
+            except subprocess.CalledProcessError as e:
+                GPU.nvidia_fail(f'Failed to identify NVIDIA Unified Virtual Memory module: {e}')
+
+        # Persistence mode MUST be disabled in order to remove the
+        # NVIDIA Modeset module while ignoring errors
+        subprocess.run(['pkill', '-f', 'nvidia-persistenced'], stderr=subprocess.DEVNULL)
+        time.sleep(1)
+
+        try:
+            modprobe = f'modprobe -r {nvidia_uvm} nvidia-drm nvidia-modeset nvidia'
+            subprocess.run(modprobe, check=True, shell=True)
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to remove one or more NVIDIA kernel modules: {e}')
+
+
+    @staticmethod
+    def get_nvidia_driver_version():
+        driver_version = None
+
+        try:
+            nvidia_smi_args = ['--query-gpu=driver_version','--format=csv,noheader']
+            driver_version = GPU.get_nvidia_smi_response(nvidia_smi_args)
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to determine NVIDIA driver version: {e}')
+
+        return driver_version
+
+
+    @staticmethod
+    def delete_old_nvidia_open_driver_backups():
+        """
+        Deletes old NVIDIA Open Kernel driver backup(s) whenever TrueNAS
+        gets upgraded because the Proprietary driver will get replaced
+        with the latest Open Kernel driver.
+        """
+        sysext_dir = Path(SYSEXT_PATH)
+
+        for back_up_file in list(sysext_dir.glob('nvidia-open-truenas*.raw')):
+            ext_version = re.search(r'nvidia-open-truenas-([\d.]+).raw', str(back_up_file))
+            ext_version = ext_version.group(1) if ext_version else None
+
+            if ext_version and parse_version(ext_version) == parse_version(System.get_truenas_version()):
+                continue
+
+            back_up_file.unlink()
+
+
+    @staticmethod
+    def download_nvidia_proprietary_driver():
+        """
+        Downloads the NVIDIA Proprietary driver when applicable.
+
+        <https://github.com/zzzhouuu/truenas-nvidia-drivers>
+        <https://truenas-drivers.zhouyou.info/index.html>
+        <https://forums.truenas.com/t/nvidia-kernel-module-change-in-truenas-25-10-what-this-means-for-you/51070>
+        <https://forums.truenas.com/t/nvidia-compatible-driver-test-for-truenas-25-10-goldeye/53395>
+        <https://www.reddit.com/r/truenas/comments/1rn9hom/running_a_legacy_nvidia_gpu_gtx_1070_on_truenas>
+        """
+        os_version = System.get_truenas_version()
+        base_driver_url = 'https://truenas-drivers.zhouyou.info'
+        driver_url = f'{base_driver_url}/{os_version}/nvidia.raw'
+        checksum_url = f'{base_driver_url}/{os_version}/nvidia.raw.sha256'
+        driver_file = Path('/tmp/nvidia.raw')
+        checksum_file = Path('/tmp/nvidia.raw.sha256')
+
+        downloader = Downloader(checksum_url, checksum_file)
+
+        if not downloader.get():
+            GPU.nvidia_fail('Failed to download the NVIDIA Proprietary driver checksum')
+
+        downloader = Downloader(driver_url, driver_file)
+        digest = checksum_file.read_text().strip()
+        checksum_file.unlink(missing_ok=True)
+
+        # Validate hash to ensure a successful download
+        if not downloader.get_and_validate(digest, True):
+            GPU.nvidia_fail('Failed to download the NVIDIA Proprietary driver system extension')
+
+        return driver_file
+
+
+    @staticmethod
+    def install_nvidia_proprietary_driver():
+        """
+        Replaces the NVIDIA Open Kernel driver with the Proprietary
+        driver when the GPU's compute capability is below 7.5, otherwise
+        a check will be made to determine if the Proprietary driver
+        needs to be upgraded due to TrueNAS CE being upgraded for
+        versions 25.10 and higher.
+
+        <https://github.com/zzzhouuu/truenas-nvidia-drivers>
+        <https://truenas-drivers.zhouyou.info/index.html>
+        <https://forums.truenas.com/t/nvidia-kernel-module-change-in-truenas-25-10-what-this-means-for-you/51070>
+        <https://forums.truenas.com/t/nvidia-compatible-driver-test-for-truenas-25-10-goldeye/53395>
+        <https://www.reddit.com/r/truenas/comments/1rn9hom/running_a_legacy_nvidia_gpu_gtx_1070_on_truenas>
+        """
+        # Was the NVIDIA Open Kernel driver already replaced with the
+        # NVIDIA Proprietary driver?
+        if not GPU.is_nvidia_open_driver_installed():
+            return
+
+        # Delete old backups to clear up space before proceeding with
+        # installing the latest Proprietary driver
+        GPU.delete_old_nvidia_open_driver_backups()
+
+        driver_file = GPU.download_nvidia_proprietary_driver()
+
+        # Temporarily disable the "Install NVIDIA Drivers" configuration
+        # setting and uninstall the Open Kernel modules/driver
+        GPU.uninstall_nvidia_modules()
+        System.toggle_nvidia_drivers_setting(False)
+        System.toggle_system_resources_dataset(True)
+
+        is_installed = False
+        installed_driver_file = GPU.get_nvidia_proprietary_driver_file()
+        backup_driver_file = GPU.get_nvidia_open_driver_backup_file()
+
+        try:
+            # Backup the existing driver, but only if the backup doesn't
+            # already exist to prevent the original from getting
+            # clobbered
+            if installed_driver_file.is_file() and not backup_driver_file.is_file():
+                shutil.move(installed_driver_file, backup_driver_file)
+
+            # Move the NVIDIA Proprietary driver while the /usr dataset
+            # is editable
+            is_installed = shutil.move(driver_file, installed_driver_file)
+        except FileNotFoundError:
+            GPU.nvidia_fail('Downloaded NVIDIA Proprietary driver does not exist')
+        except (PermissionError, OSError, shutil.Error) as e:
+            GPU.nvidia_fail(f'Failed to move the NVIDIA Proprietary driver: {e}')
+        except Exception as e:
+            GPU.nvidia_fail(f'Failure occurred while moving the NVIDIA Proprietary driver: {e}')
+        finally:
+            # Restore the existing driver on failure; otherwise delete
+            # it since the driver could always be reinstalled manually
+            if not is_installed and backup_driver_file.is_file():
+                shutil.move(backup_driver_file, installed_driver_file)
+
+        # Re-enable the "Install NVIDIA Drivers" configuration setting
+        # to automatically merge the system extensions, then install the
+        # modules
+        System.toggle_system_resources_dataset(False)
+        System.toggle_nvidia_drivers_setting(True)
+        GPU.install_nvidia_modules()
+
+        # If all has gone according to plan, the Open Kernel driver
+        # should no longer be installed; if it is, then something went
+        # wrong
+        if GPU.is_nvidia_open_driver_installed():
+            GPU.nvidia_fail('Failed to install the NVIDIA Proprietary driver')
+
+        # Make sure "nvidia-smi" still works with the Proprietary driver
+        GPU.test_nvidia_driver()
+
+
+    @staticmethod
+    def install_or_uninstall_nvidia_proprietary_driver(**driver_options):
+        """
+        Installs or uninstalls the NVIDIA Proprietary Driver.
+        """
+        action = driver_options.pop('action', None)
+
+        print()
+
+        if action == 'uninstall':
+            if GPU.is_nvidia_open_driver_installed():
+                print(f'{YELLOW}NVIDIA Proprietary driver not installed... nothing to do.{NORMAL}')
+                return 0
+
+            backup_driver_file = GPU.get_nvidia_open_driver_backup_file()
+
+            if not backup_driver_file.is_file():
+                Message.eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
+                return 1
+
+            print('Restoring the NVIDIA Open Kernel driver...')
+            GPU.uninstall_nvidia_modules()
+            System.toggle_nvidia_drivers_setting(False)
+            System.toggle_system_resources_dataset(True)
+
+            shutil.move(backup_driver_file, GPU.get_nvidia_proprietary_driver_file())
+
+            System.toggle_system_resources_dataset(False)
+            System.toggle_nvidia_drivers_setting(True)
+            GPU.install_nvidia_modules()
+
+            driver_version = GPU.get_nvidia_driver_version()
+            success_msg = 'NVIDIA Open Kernel Driver was restored successfully, but the version could not be determined.'
+
+            if driver_version:
+                success_msg = f'NVIDIA Open Kernel Driver "{driver_version}" was restored successfully.'
+
+            print(success_msg)
+            print()
+
+            return 0
+
+        if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
+            return 1
+
+        if not GPU.test_nvidia_gpu_exists():
+            return 1
+
+        # Replace the NVIDIA Open Kernel driver with the NVIDIA
+        # Proprietary driver when applicable
+        if not GPU.is_nvidia_open_driver_installed():
+            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
+            return 0
+
+        print('Installing the NVIDIA Proprietary driver...')
+
+        # Make sure the "Install NVIDIA Drivers" configuration setting
+        # is enabled, before installing the modules and driver
+        System.toggle_nvidia_drivers_setting(True)
+        GPU.install_nvidia_modules()
+        GPU.install_nvidia_proprietary_driver()
+
+        driver_version = GPU.get_nvidia_driver_version()
+        success_msg = 'NVIDIA Proprietary Driver was installed successfully, but the version could not be determined.'
+
+        if driver_version:
+            success_msg = f'NVIDIA Proprietary Driver "{driver_version}" was installed successfully.'
+
+        print(success_msg)
+        print()
+        return 0
+
+
+    @staticmethod
+    def enable_nvidia_persistence_mode():
+        """
+        Enables NVIDIA Persistence mode to avoid repetitively
+        initializing the GPU, which will also ensure that the NVIDIA
+        Modeset module gets created and initialized so that it can be
+        bind mounted to the Jail.
+        """
+        try:
+            subprocess.run(['nvidia-persistenced'], check=True, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as persistenced_error:
+            persistence_mode = None
+
+            try:
+                # Was persistence mode previously enabled?
+                nvidia_smi_args = ['--query-gpu=persistence_mode', '--format=csv,noheader']
+                persistence_mode = GPU.get_nvidia_smi_response(nvidia_smi_args)
+            except subprocess.CalledProcessError as smi_error:
+                GPU.nvidia_fail(f'Failed to determine NVIDIA Persistence Mode status: {smi_error}')
+
+            if persistence_mode and 'Enabled' not in persistence_mode:
+                GPU.nvidia_fail(f'Failed to initialize "NVIDIA Persistence Mode": {persistenced_error}')
+
+
+    @staticmethod
+    def get_nvidia_driver_dependency_list(is_libraries=False):
+        """
+        Returns all the NVIDIA GPU dependencies that may need to be bind
+        mounted to the Jail.
+        """
+        nvidia_container_cli = ['nvidia-container-cli', 'list']
+
+        if is_libraries:
+            nvidia_container_cli.append('--libraries')
+
+        dependencies = ''
+
+        try:
+            dependencies = subprocess.run(nvidia_container_cli, check=True, capture_output=True)
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to identify NVIDIA driver files: {e}')
+
+        return dependencies and dependencies.stdout.decode().split('\n')
+
+
 class Jail:
     def __init__(self, name=None):
         self._name = name
@@ -835,7 +1320,8 @@ class Jail:
         os_info = {}
 
         with Chroot(System.get_jail_rootfs_path(jail_name)):
-            # Use chroot to correctly resolve os-release symlink (for nixos)
+            # Use chroot to correctly resolve os-release symlink (for
+            # NixOS)
             for os_release in ['/etc/os-release', '/usr/lib/os-release']:
                 try:
                     os_release = Path(os_release).read_text('utf-8')
@@ -852,7 +1338,7 @@ class Jail:
     @staticmethod
     def _is_name_available(name, warn=True):
         """
-        Confirms if a jail name is available for use.
+        Confirms if a Jail name is available for use.
         """
         if not System.get_jail_path(name).exists():
             return True
@@ -867,7 +1353,8 @@ class Jail:
     @staticmethod
     def _is_valid_name_or_hostname(name):
         """
-        Confirms that the jail name or hostname matches the required format.
+        Confirms that the Jail name or hostname matches the required
+        format.
         """
         if (isinstance(name, str)
             and re.match(r'^[.a-zA-Z0-9-]{1,64}$', name)
@@ -910,8 +1397,8 @@ class Jail:
         is_cloud_variant=False
     ):
         """
-        Fetches the Jip-Hop LXC download script and executes it to return a
-        list available images to create jails from.
+        Fetches the Jip-Hop LXC download script and executes it to
+        return a list available images to create Jails from.
         """
         arch = 'amd64'
         lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
@@ -926,8 +1413,8 @@ class Jail:
         lxc_cache.mkdir(parents=True, exist_ok=True)
         lxc_cache.chmod(0o755)
 
-        # Get the LXC download script if not present locally (or when the
-        # hash doesn't match)
+        # Get the LXC download script if not present locally (or when
+        # the hash doesn't match)
         downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
         if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
@@ -971,82 +1458,6 @@ class Jail:
         return 0
 
 
-# FIXME: Create an GPU class and move this there
-    @staticmethod
-    def install_or_uninstall_nvidia_proprietary_driver(**driver_options):
-        """
-        Installs or uninstalls the NVIDIA Proprietary Driver.
-        """
-        action = driver_options.pop('action', None)
-
-        print()
-
-        if action == 'uninstall':
-            if is_nvidia_open_driver_installed():
-                print(f'{YELLOW}NVIDIA Proprietary driver not installed... nothing to do.{NORMAL}')
-                return 0
-
-            backup_driver_file = get_nvidia_open_driver_backup_file()
-
-            if not backup_driver_file.is_file():
-                Message.eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
-                return 1
-
-            print('Restoring the NVIDIA Open Kernel driver...')
-            uninstall_nvidia_modules()
-            System.toggle_nvidia_drivers_setting(False)
-            System.toggle_system_resources_dataset(True)
-
-            shutil.move(backup_driver_file, get_nvidia_proprietary_driver_file())
-
-            System.toggle_system_resources_dataset(False)
-            System.toggle_nvidia_drivers_setting(True)
-            install_nvidia_modules()
-
-            driver_version = get_nvidia_driver_version()
-            success_msg = 'NVIDIA Open Kernel Driver was restored successfully, but the version could not be determined.'
-
-            if driver_version:
-                success_msg = f'NVIDIA Open Kernel Driver "{driver_version}" was restored successfully.'
-
-            print(success_msg)
-            print()
-
-            return 0
-
-        if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
-            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
-            return 1
-
-        if not test_nvidia_gpu_exists():
-            return 1
-
-        # Replace the NVIDIA Open Kernel driver with the NVIDIA Proprietary
-        # driver when applicable
-        if not is_nvidia_open_driver_installed():
-            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
-            return 0
-
-        print('Installing the NVIDIA Proprietary driver...')
-
-        # Make sure the "Install NVIDIA Drivers" configuration setting is
-        # enabled, then install the modules and driver
-        System.toggle_nvidia_drivers_setting(True)
-        install_nvidia_modules()
-
-        install_nvidia_proprietary_driver()
-
-        driver_version = get_nvidia_driver_version()
-        success_msg = 'NVIDIA Proprietary Driver was installed successfully, but the version could not be determined.'
-
-        if driver_version:
-            success_msg = f'NVIDIA Proprietary Driver "{driver_version}" was installed successfully.'
-
-        print(success_msg)
-        print()
-        return 0
-
-
     def _is_running(self):
         if not self._name:
             return False
@@ -1062,7 +1473,8 @@ class Jail:
     def _add_hook(self, systemd_run_extra_args, hook_command, hook_type):
         def _systemd_escape_path(file):
             """
-            Escape path containing spaces, while properly handling backslashes in filenames.
+            Escape path containing spaces, while properly handling
+            backslashes in filenames.
 
             <https://manpages.debian.org/bookworm/systemd/systemd.syntax.7.en.html#QUOTING>
             <https://manpages.debian.org/bookworm/systemd/systemd.service.5.en.html#COMMAND_LINES>
@@ -1198,12 +1610,12 @@ class Jail:
 
             systemd_run = self.exec(systemd_run, False)
         except subprocess.CalledProcessError as e:
-            Message.eprint('Tried to run the following commands inside the jail:')
+            Message.eprint('Tried to run the following commands inside the Jail:')
             Message.eprint(initial_setup)
             Message.eprint()
             Message.eprint(f'{RED}{BOLD}Failed to run initial setup...')
-            Message.eprint(f'You may want to manually run /{initial_setup_file_name} inside the jail for debugging purposes.')
-            Message.eprint(f'Or stop and remove the jail and try again.{NORMAL}')
+            Message.eprint(f'You may want to manually run /{initial_setup_file_name} inside the Jail for debugging purposes.')
+            Message.eprint(f'Or stop and remove the Jail and try again.{NORMAL}')
 
             self._return_code = e.returncode
             return
@@ -1213,7 +1625,7 @@ class Jail:
         # Clean up the initial_setup_file_host_path
         Path(initial_setup_file_host_path).unlink(missing_ok=True)
         print()
-        print(f'Done with initial setup of jail {self._name}!')
+        print(f'Done with initial setup of Jail {self._name}!')
         print()
 
 
@@ -1233,16 +1645,167 @@ class Jail:
                 self._config.my_read_file(fp)
         except FileNotFoundError:
             Message.eprint(f'Unable to find config file: {jail_config_path}')
-            return None
 
-        return self._config
+
+    def _passthrough_intel(self, systemd_nspawn_extra_args):
+        """
+        Enables Intel GPU passthrough from the host to the Jail.
+        """
+        if not self._config.my_getboolean('gpu_passthrough_intel'):
+            return
+
+        # Does the system actually have an Intel GPU installed?
+        lspci = 'lspci -k | grep -E "VGA|3D|Display" | grep -i intel'
+        lspci = subprocess.run(lspci, shell=True, capture_output=True)
+
+        if not lspci.stdout.decode().strip():
+            GPU.intel_fail('No Intel GPU detected')
+        if lspci.stderr:
+            GPU.intel_fail(lspci.stderr.decode())
+
+        dri_path = Path('/dev/dri')
+
+        if not dri_path.exists():
+            GPU.intel_fail('No Intel GPU detected')
+
+        # This will fail when an Intel GPU wasn't detected or there's a
+        # problem with the Intel driver. An additional test may be
+        # performed inside the Jail by executing the following commands:
+        #
+        # $ sudo install ffmpeg
+        # $ curl -o bunny.mp4 https://www.w3schools.com/html/mov_bbb.mp4
+        # $ ffmpeg -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi -i bunny.mp4 -f null - && echo 'SUCCESS!'
+        GPU.test_intel_driver()
+
+        systemd_nspawn_extra_args.append(f'--bind={dri_path}')
+
+
+    def _passthrough_nvidia(self, systemd_nspawn_extra_args):
+        """
+        Enables NVIDIA GPU passthrough from the host to the Jail.
+        """
+        jail_rootfs_path = System.get_jail_rootfs_path(self._name)
+        ld_config_file = jail_rootfs_path / f'etc/ld.so.conf.d/{SHORTNAME}-nvidia.conf'
+
+        # Should the config file be deleted, if it was created when
+        # passthrough was previously enabled?
+        if not self._config.my_getboolean('gpu_passthrough_nvidia'):
+            print('Deleting the dynamic libraries config file')
+            ld_config_file.unlink(missing_ok=True)
+            return
+
+        if not GPU.test_nvidia_gpu_exists():
+            sys.exit(1)
+
+        # Make sure the "Install NVIDIA Drivers" configuration setting
+        # is enabled, then install the modules and driver
+        System.toggle_nvidia_drivers_setting(True)
+        GPU.install_nvidia_modules()
+        GPU.test_nvidia_driver()
+
+        # Replace the NVIDIA Open Kernel driver with the NVIDIA
+        # Proprietary driver when applicable
+        if GPU.is_nvidia_proprietary_driver_required():
+            GPU.install_nvidia_proprietary_driver()
+
+        # Enable Persistence mode to ensure that the NVIDIA Modeset
+        # module gets installed and to avoid repetitive GPU
+        # initialization
+        GPU.enable_nvidia_persistence_mode()
+
+        # Get list of libraries
+        nvidia_libraries = GPU.get_nvidia_driver_dependency_list(True)
+        nvidia_libraries = set([x for x in nvidia_libraries if x])
+
+        # Get full list of files, excluding library files
+        nvidia_files = GPU.get_nvidia_driver_dependency_list()
+        nvidia_files = list(set([x for x in nvidia_files if x]) ^ nvidia_libraries)
+
+        # Ensure "nvidia-smi" is included just in case it wasn't
+        # included in the list returned by "nvidia-container-cli"; if
+        # there's a duplicate, it will automatically be excluded
+        # downstream
+        nvidia_files.append('/usr/bin/nvidia-smi')
+
+        # Because TrueNAS CE Goldeye replaced the NVIDIA Proprietary
+        # driver with the NVIDIA Open Kernel driver, the library files,
+        # devices, modules, etc. all need to be bind mounted, especially
+        # those that exist directly in the root Multiarch directory
+        nvidia_mounts = set()
+        library_directories = set()
+
+        for file_path in nvidia_files:
+            if not Path(file_path).exists():
+                # Exclude files that don't exist
+                print(f"Skipped mounting {file_path}, it doesn't exist on the host...")
+                continue
+
+            # All files except for devices should be read-only
+            bind_type = 'bind' if file_path.startswith('/dev/') else 'bind-ro'
+            nvidia_mounts.add(f'--{bind_type}={file_path}')
+
+        # Add library files that are directly in the root Multiarch
+        # directory to the list of NVIDIA bind mounts because the
+        # Multiarch directory MUST NOT be bind mounted to avoid it from
+        # getting clobbered in the Jail
+        for file_path in nvidia_libraries:
+            if not Path(file_path).exists():
+                # Exclude files that don't exist
+                print(f"Skipped mounting {file_path}, it doesn't exist on the host...")
+                continue
+
+            parent_dir = str(Path(file_path).parent)
+
+            if parent_dir == MULTIARCH_ROOT_PATH:
+                # Mount library files that are directly in the root
+                # Multiarch path
+                nvidia_mounts.add(f'--bind-ro={file_path}')
+                continue
+
+            nvidia_mounts.add(f'--bind-ro={parent_dir}')
+            library_directories.add(parent_dir)
+
+        nvidia_mounts = list(nvidia_mounts)
+        nvidia_mounts.sort()
+
+        # Does the parent directory exist for config file?
+        if not ld_config_file.parent.exists():
+            GPU.nvidia_fail(f'ld.so.conf.d directory is missing inside "{self._name}"')
+
+        if library_directories:
+            print('\n'.join(x for x in library_directories), file=ld_config_file.open('w'))
+
+            # Run ldconfig inside systemd-nspawn Jail with the NVIDIA
+            # mounts to ensure that the libraries get linked dynamically
+            #
+            # NOTE: The following can only be executed while the Jail is
+            # NOT running, which is why exec_jail() cannot be used here.
+            # An assumption is being made that the Jail is down and will
+            # be brought up automatically/manually downstream. This is
+            # why "systemd-nspawn" is being used instead of
+            # "systemd-run".
+            try:
+                systemd_nspawn = [
+                    'systemd-nspawn',
+                    '--quiet',
+                    f'--machine={self._name}',
+                    f'--directory={jail_rootfs_path}',
+                    *nvidia_mounts,
+                    'ldconfig',
+                ]
+
+                subprocess.run(systemd_nspawn, check=True)
+            except subprocess.CalledProcessError as e:
+                GPU.nvidia_fail(f'Failed to run ldconfig inside "{self._name}": {e}')
+
+        systemd_nspawn_extra_args += nvidia_mounts
 
 
     def _init_config_from_template(self, config_path, is_interactive):
         """
-        Reads the config options from either STDIN, from a config template
-        stored in a file, or from an interactive session with a text editor.
-        The options read will replace the default options.
+        Reads the config options from either STDIN, from a config
+        template stored in a file, or from an interactive session with a
+        text editor. The options read will replace the default options.
         """
         if config_path:
             # Read and initialize from STDIN
@@ -1264,7 +1827,7 @@ class Jail:
             print('Options read from file successful.')
             return
 
-        question = 'Do you wish to create a jail from a config template?'
+        question = 'Do you wish to create a Jail from a config template?'
 
         if not (is_interactive and Message.confirm(question, 'n')):
             print('No config template to read from... continuing...')
@@ -1371,7 +1934,7 @@ class Jail:
 # FIXME: Test changes
         def _ask_for_hostname(hostname):
             while True:
-                prompt = 'Enter hostname for jail (press ENTER or leave blank to use jail name): '
+                prompt = 'Enter hostname for Jail (press ENTER or leave blank to use Jail name): '
                 hostname = Message.input_with_default(prompt, hostname).strip()
 
                 if not hostname:
@@ -1392,8 +1955,8 @@ class Jail:
 
         print()
 
-        # Set the hostname only if it wasn't already set via CLI or a config
-        # template, falling back to the jail name when necessary
+        # Set the hostname only if it wasn't already set via CLI or a
+        # config template, falling back to the Jail name when necessary
         if not self._config.my_get('hostname'):
             self._config.my_set('hostname', _ask_for_hostname(self._name) or self._name)
 
@@ -1458,7 +2021,7 @@ class Jail:
             {YELLOW}{BOLD}WARNING: CHECK SYNTAX{NORMAL}
     
             You may pass additional flags to systemd-nspawn.
-            With incorrect flags the jail may not start.
+            With incorrect flags the Jail may not start.
             It is possible to correct/add/remove flags post-install.
             """
         )
@@ -1493,9 +2056,9 @@ class Jail:
               - If you have nothing to add, press ENTER to continue
               - Additional flags will be appended to systemd_nspawn_user_args defined in a config template
             
-            For example to mount directories inside the jail you may:
+            For example to mount directories inside the Jail you may:
             
-            Mount the TrueNAS location /mnt/pool/dataset to the /home directory of the jail with:
+            Mount the TrueNAS location /mnt/pool/dataset to the /home directory of the Jail with:
             --bind='/mnt/pool/dataset:/home'
             
             Or the same, but readonly, with:
@@ -1521,19 +2084,19 @@ class Jail:
         Message.dprint(
             f"""
             The `{SCRIPT_NAME} startup` command can automatically start a 
-            selection of jails. This comes in handy when you want to 
-            automatically start multiple jails after booting TrueNAS CE 
+            selection of Jails. This comes in handy when you want to 
+            automatically start multiple Jails after booting TrueNAS CE 
             (e.g. from a Post Init Script).
             """
         )
 
         if not is_cli_startup and not self._config.my_getboolean('startup'):
-            question = f'Do you want to start this jail with the following startup command?: {SCRIPT_NAME} startup?'
+            question = f'Do you want to start this Jail with the following startup command?: {SCRIPT_NAME} startup?'
             self._config.my_set('startup', Message.confirm(question, 'n'))
             print()
 
         if not is_start_now:
-            question = 'Do you want to start this jail IMMEDIATELY after creating the jail?'
+            question = 'Do you want to start this Jail IMMEDIATELY after creating the Jail?'
             is_start_now = Message.confirm(question, 'y')
             print()
 
@@ -1542,7 +2105,7 @@ class Jail:
 
     def _get_create_data(self, create_options):
         """
-        Returns the data needed to create the jail. The data will be
+        Returns the data needed to create the Jail. The data will be
         processed and initialized in the order that follows, with the
         latter options replacing the previous options, essentially
         giving the latter higher precedence. Options will be read from
@@ -1556,7 +2119,7 @@ class Jail:
         def _ask_jail_name(name):
             while True:
                 print()
-                name = Message.input_with_default('Enter jail name: ', name).strip()
+                name = Message.input_with_default('Enter Jail name: ', name).strip()
 
                 if not (self._is_valid_name_or_hostname(name)  and self._is_name_available(name)):
                     continue
@@ -1599,8 +2162,8 @@ class Jail:
             print()
             return
 
-        # Workaround for shutil.rmtree() FileNotFoundError race condition,
-        # which should be fixed in Python 3.13
+        # Workaround for shutil.rmtree() FileNotFoundError race
+        # condition, which should be fixed in Python 3.13
         #
         # <https://github.com/python/cpython/issues/73885>
         # <https://stackoverflow.com/a/70549000>
@@ -1626,9 +2189,9 @@ class Jail:
 
     def _set_hostname(self, hostname, is_cloud_variant):
         """
-        Updates the internal hostname with a custom value, then prepend the
-        internal hostname to the top of the hosts file to preserve the
-        hostname named after the jail.
+        Updates the internal hostname with a custom value, then prepend
+        the internal hostname to the top of the hosts file to preserve
+        the hostname named after the Jail.
         """
         # Configure the hostname using cloud-init?
         if is_cloud_variant:
@@ -1666,10 +2229,10 @@ class Jail:
         hosts = hosts_file.read_text()
         new_entry = f'127.0.1.1\t{hostname} '
 
-        # When creating a new jail, there won't be space after the hostname;
-        # the space gets added to the end just in case someone were to
-        # rename the hostname to something else contain a substring of the
-        # original (i.e. "my-jail-test" to "my-jail")
+        # When creating a new Jail, there won't be space after the
+        # hostname; the space gets added to the end just in case someone
+        # were to rename the hostname to something else contain a
+        # substring of the original (i.e. "my-jail-test" to "my-jail")
         if self._name in hosts:
             hosts = hosts.replace(self._name, f'{hostname} ')
         elif current_hostname in hosts:
@@ -1682,6 +2245,9 @@ class Jail:
 
 
     def create(self, **create_options):
+        """
+        Creates a new Jail.
+        """
         print(DISCLAIMER)
 
         if SCRIPT_DIR_PATH.name != 'jailmaker':
@@ -1703,7 +2269,7 @@ class Jail:
                 {YELLOW}{BOLD}WARNING: BEWARE OF DATA LOSS{NORMAL}
     
                 {SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
-                Storing it on the boot-pool means losing all jails when updating TrueNAS.
+                Storing it on the boot-pool means losing all Jails when updating TrueNAS.
                 Jails will be stored under:
                 {SCRIPT_DIR_PATH}
                 """
@@ -1724,7 +2290,7 @@ class Jail:
         # Clean up in except, but only when the self._system_path is
         # finalized; otherwise the wrong directory may be affected
         try:
-            # Create the dir or dataset where to store the jails
+            # Create the dir or dataset where to store the Jails
             if not JAILS_DIR_PATH.exists():
                 if System.get_zfs_dataset(SCRIPT_DIR_PATH):
                     # Creating "jails" dataset if "jailmaker" is a ZFS
@@ -1735,7 +2301,8 @@ class Jail:
 
                 JAILS_DIR_PATH.chmod(0o755)
 
-            # Creating a dataset for the jail if the jails dir is a dataset
+            # Creating a dataset for the Jail if the Jails dir is a
+            # dataset
             if System.get_zfs_dataset(JAILS_DIR_PATH):
                 System.create_zfs_dataset(self._system_path)
 
@@ -1763,13 +2330,13 @@ class Jail:
                 self._cleanup()
                 return code
 
-            # Assuming the name of the jail is "myjail" and the command
+            # Assuming the name of the Jail is "myjail" and the command
             # "machinectl shell myjail" fails, try the following:
             #
-            # Stop the jail with:
+            # Stop the Jail with:
             # $ machinectl stop myjail
             #
-            # And start a shell inside the jail without the --boot
+            # And start a shell inside the Jail without the --boot
             # option:
             # $ systemd-nspawn -q -D jails/myjail/rootfs /bin/sh
             #
@@ -1784,12 +2351,12 @@ class Jail:
             # Then log in from the host via:
             # $ machinectl login myjail
             #
-            # SSH should also be enabled inside the jail to login, but
+            # SSH should also be enabled inside the Jail to login, but
             # if
             # that doesn't work (e.g. for alpine) get a shell via:
             # $ nsenter -t $(machinectl show myjail -p Leader --value) -a /bin/sh -l
             #
-            # But alpine jails made with Jailmaker have other issues,
+            # But alpine Jails made with Jailmaker have other issues,
             # such as not shutting down cleanly via systemctl and
             # machinectl.
 
@@ -1821,7 +2388,7 @@ class Jail:
                 )
 
                 print('Autostart has been disabled.')
-                print('You need to start this jail manually.')
+                print('You need to start this Jail manually.')
                 self._config.my_set('startup', 0)
                 is_start_now = False
 
@@ -1955,7 +2522,7 @@ class Jail:
 
     def show_status(self, args):
         """
-        Shows the status of the systemd service wrapping the jail with
+        Shows the status of the systemd service wrapping the Jail with
         the given name.
         """
         try:
@@ -1968,7 +2535,7 @@ class Jail:
 
     def show_log(self, args):
         """
-        Shows the log file of the jail with given name.
+        Shows the log file of the Jail with given name.
         """
         try:
             journalctl = ['journalctl', '-u', f'{SHORTNAME}-{self._name}', *args]
@@ -1981,13 +2548,13 @@ class Jail:
 
     def edit(self):
         """
-        Edit jail with given name.
+        Edit Jail with given name.
         """
         if not self._is_valid_name_or_hostname(self._name):
             return 1
 
         if self._is_name_available(self._name, False):
-            Message.eprint(f'A jail with name {self._name} does not exist.')
+            Message.eprint(f'A Jail with name {self._name} does not exist.')
             return 1
 
         jail_config_file = System.get_jail_config_path(self._name)
@@ -2006,7 +2573,13 @@ class Jail:
             return 0
 
         print()
-        question = f'{YELLOW}You must restart "{self._name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
+        question = dedent(
+            f"""
+            {YELLOW}You must restart "{self._name}" for your changes to take effect. 
+            
+            Would you like to restart the Jail now?{NORMAL}
+            """
+        ).strip()
 
         if Message.confirm(question, 'n'):
             print()
@@ -2018,13 +2591,13 @@ class Jail:
 
     def remove(self):
         """
-        Remove jail with given name.
+        Remove Jail with given name.
         """
         if not self._is_valid_name_or_hostname(self._name):
             return 1
 
         if self._is_name_available(self._name, False):
-            Message.eprint(f'A jail with name {self._name} does not exist.')
+            Message.eprint(f'A Jail with name {self._name} does not exist.')
             return 1
 
         self._set_system_path()
@@ -2039,7 +2612,7 @@ class Jail:
                 """
             )
 
-        check = input(f'\n{YELLOW}FINAL WARNING: Type "{self._name}" to confirm jail deletion.\n\n{NORMAL}')
+        check = input(f'\n{YELLOW}FINAL WARNING: Type "{self._name}" to confirm Jail deletion.\n\n{NORMAL}')
 
         if check != self._name:
             Message.eprint('Wrong name, nothing happened.')
@@ -2059,32 +2632,30 @@ class Jail:
 
     def start(self):
         """
-        Starts jail with given name.
+        Starts Jail with given name.
         """
         if self._is_running():
-            Message.eprint(f'Skipped starting jail {self._name}. It appears to be running already...')
+            Message.eprint(f'Skipped starting Jail {self._name}. It appears to be running already...')
             return 0
 
         self._set_system_path()
         self._set_rootfs_path()
         jail_config_path = System.get_jail_config_path(self._name)
 
-        config = self._parse_config_file(jail_config_path)
+        self._parse_config_file(jail_config_path)
 
-        if not config:
+        if not self._config:
             Message.eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
             return 1
 
-        is_cloud_variant = config.my_getboolean('cloud')
-        hostname = config.my_get('hostname')
-        is_seccomp = config.my_getboolean('seccomp')
-        is_gpu_passthrough_intel = config.my_getboolean('gpu_passthrough_intel')
-        is_gpu_passthrough_nvidia = config.my_getboolean('gpu_passthrough_nvidia')
+        is_cloud_variant = self._config.my_getboolean('cloud')
+        hostname = self._config.my_get('hostname')
+        is_seccomp = self._config.my_getboolean('seccomp')
 
         systemd_run_extra_args = [
             f'--unit={SHORTNAME}-{self._name}',
             f'--working-directory={self._system_path}',
-            f'--description=My nspawn jail {self._name} [created with Jailmaker]',
+            f'--description=My nspawn Jail {self._name} [created with Jailmaker]',
         ]
 
         systemd_nspawn_extra_args = [
@@ -2096,15 +2667,16 @@ class Jail:
         # * Device nodes may not be created
         # <https://www.freedesktop.org/software/systemd/man/systemd-nspawn.html>
         #
-        # * This means docker images containing device nodes can't be pulled
+        # * This means docker images containing device nodes can't be
+        # pulled
         # <https://github.com/moby/moby/issues/35245>
         #
         # * The solution is to use DevicePolicy=auto
         # <https://github.com/kinvolk/kube-spawn/pull/328>
         #
         # * DevicePolicy=auto is the default for systemd-run and allows
-        # access to all devices as long as the --property=DeviceAllow= flag
-        # isn't added
+        # access to all devices as long as the --property=DeviceAllow=
+        # flag isn't added
         # <https://manpages.debian.org/bookworm/systemd/systemd.resource-control.5.en.html>
         #
         # We can now successfully run:
@@ -2114,8 +2686,8 @@ class Jail:
         # $ docker pull oraclelinux@sha256:d49469769e4701925d5145c2676d5a10c38c213802cf13270ec3a12c9c84d643
 
         self._set_hostname(hostname, is_cloud_variant)
-        passthrough_intel(is_gpu_passthrough_intel, systemd_nspawn_extra_args)
-        passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, self._name)
+        self._passthrough_intel(systemd_nspawn_extra_args)
+        self._passthrough_nvidia(systemd_nspawn_extra_args)
 
         if is_seccomp is False:
             # Disabling seccomp filtering by passing
@@ -2127,17 +2699,18 @@ class Jail:
             # <https://github.com/systemd/systemd/issues/18370>
             #
             # However, an additional layer of seccomp filtering may be
-            # undesirable. For example when using docker to run containers
-            # inside the jail created with systemd-nspawn. Even though
-            # seccomp filtering is disabled for the systemd-nspawn jail
-            # itself, docker can still use seccomp filtering to restrict the
-            # actions available within its containers.
+            # undesirable. For example when using docker to run
+            # containers inside the Jail created with systemd-nspawn.
+            # Even though seccomp filtering is disabled for the
+            # systemd-nspawn Jail itself, docker can still use seccomp
+            # filtering to restrict the actions available within its
+            # containers.
             #
-            # Proof that seccomp can be used inside a jail started with
+            # Proof that seccomp can be used inside a Jail started with
             # --setenv=SYSTEMD_SECCOMP=0
             #
-            # Run a command in a docker container which is blocked by the
-            # default docker seccomp profile:
+            # Run a command in a docker container which is blocked by
+            # the default docker seccomp profile:
             #
             # $ docker run --rm -it debian:jessie unshare --map-root-user --user sh -c whoami
             # unshare: unshare failed: Operation not permitted
@@ -2148,12 +2721,12 @@ class Jail:
             # root
             systemd_run_extra_args += ['--setenv=SYSTEMD_SECCOMP=0']
 
-        pre_start_hook = config.my_get('pre_start_hook')
-        post_start_hook = config.my_get('post_start_hook')
-        post_stop_hook = config.my_get('post_stop_hook')
+        pre_start_hook = self._config.my_get('pre_start_hook')
+        post_start_hook = self._config.my_get('post_start_hook')
+        post_stop_hook = self._config.my_get('post_stop_hook')
 
         # Add hooks to execute commands on the host before/after
-        # starting and after stopping a jail
+        # starting and after stopping a Jail
         self._add_hook(systemd_run_extra_args, pre_start_hook, 'ExecStartPre')
         self._add_hook(systemd_run_extra_args, post_start_hook, 'ExecStartPost')
         self._add_hook(systemd_run_extra_args, post_stop_hook, 'ExecStopPost')
@@ -2161,12 +2734,12 @@ class Jail:
         is_cloud_init = False
         initial_setup = ''
 
-        # Only initialize "initial_setup" when creating a new jail (from
+        # Only initialize "initial_setup" when creating a new Jail (from
         # a config template), which is determined by the existence of
         # the Machine ID
         if not (self._rootfs_path / 'etc/machine-id').exists():
-            is_cloud_init = bool(config.my_get('cloud_init', False))
-            initial_setup = config.my_get('initial_setup', '')
+            is_cloud_init = bool(self._config.my_get('cloud_init', False))
+            initial_setup = self._config.my_get('initial_setup', '')
 
         if is_cloud_init or initial_setup:
             # Wait for the Jail's init system to be ready before
@@ -2176,18 +2749,18 @@ class Jail:
 
         start_command = [
             'systemd-run',
-            *shlex.split(config.my_get('systemd_run_default_args')),
+            *shlex.split(self._config.my_get('systemd_run_default_args')),
             *systemd_run_extra_args,
             '--',
             'systemd-nspawn',
-            *shlex.split(config.my_get('systemd_nspawn_default_args')),
+            *shlex.split(self._config.my_get('systemd_nspawn_default_args')),
             *systemd_nspawn_extra_args,
-            *shlex.split(config.my_get('systemd_nspawn_user_args')),
+            *shlex.split(self._config.my_get('systemd_nspawn_user_args')),
         ]
 
         Message.dprint(
             f"""
-            Starting jail {self._name} with the following command:
+            Starting Jail {self._name} with the following command:
     
             {shlex.join(start_command)}
             """
@@ -2196,7 +2769,7 @@ class Jail:
         if is_cloud_init or initial_setup:
             print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
 
-            if '--network-bridge' in config.my_get('systemd_nspawn_user_args', ''):
+            if '--network-bridge' in self._config.my_get('systemd_nspawn_user_args', ''):
                 print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
                 print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
 
@@ -2226,16 +2799,15 @@ class Jail:
 
     def startup(self):
         """
-        Start all jails that are configured with the startup flag.
+        Start all Jails that are configured with the startup flag.
         """
         is_fail = False
 
         for jail_name in self._get_all_names():
-# FIXME: Refactor
-            config = self._parse_config_file(System.get_jail_config_path(jail_name))
+            self._parse_config_file(System.get_jail_config_path(jail_name))
 
-# FIXME: Refactor
-            if config and config.my_getboolean('startup') and start_jail(jail_name) != 0:
+# FIXME: Refactor start_jail()
+            if self._config and self._config.my_getboolean('startup') and start_jail(jail_name) != 0:
                 is_fail = True
 
         return 1 if is_fail else 0
@@ -2243,7 +2815,7 @@ class Jail:
 
     def stop(self):
         """
-        Stop jail with given name and wait until stopped.
+        Stop Jail with given name and wait until stopped.
         """
         if not self._is_running():
             return 0
@@ -2251,7 +2823,7 @@ class Jail:
         try:
             machinectl = subprocess.run(['machinectl', 'poweroff', self._name], check=True)
         except subprocess.CalledProcessError as e:
-            Message.eprint('Error while stopping jail.')
+            Message.eprint('Error while stopping Jail.')
             return e.returncode
 
         print(f'Wait for {self._name} to stop', end='', flush=True)
@@ -2268,7 +2840,7 @@ class Jail:
 
     def restart(self):
         """
-        Restart jail with given name.
+        Restart Jail with given name.
         """
         return_code = stop_jail(self._name)
 
@@ -2281,7 +2853,7 @@ class Jail:
 
     def list(self):
         """
-        List all available and running jails.
+        List all available and running Jail.
         """
         def _print_table(header, list_of_objects, empty_value):
             # Find max width for each column
@@ -2310,10 +2882,10 @@ class Jail:
         jail_names = self._get_all_names()
 
         if not jail_names:
-            print('No jails.')
+            print('No Jails.')
             return 0
 
-        # Get all jails that are actively running
+        # Get all Jails that are actively running
         running_machines = []
 
         try:
@@ -2321,7 +2893,7 @@ class Jail:
             json_data = subprocess.run(machinectl, capture_output=True, text=True)
             running_machines = json.loads(json_data.stdout.strip())
         except subprocess.CalledProcessError as e:
-            Message.eprint(f'Failed to get list of jails: {e}')
+            Message.eprint(f'Failed to get list of Jails: {e}')
         except json.JSONDecodeError as e:
             Message.eprint(f'Error parsing JSON: {e}')
 
@@ -2335,12 +2907,12 @@ class Jail:
             jails[jail_name] = {'name': jail_name, 'running': False}
             jail = jails[jail_name]
 
-            config = self._parse_config_file(System.get_jail_config_path(jail_name))
+            self._parse_config_file(System.get_jail_config_path(jail_name))
 
-            if config:
-                jail['startup'] = config.my_getboolean('startup')
-                jail['gpu_intel'] = config.my_getboolean('gpu_passthrough_intel')
-                jail['gpu_nvidia'] = config.my_getboolean('gpu_passthrough_nvidia')
+            if self._config:
+                jail['startup'] = self._config.my_getboolean('startup')
+                jail['gpu_intel'] = self._config.my_getboolean('gpu_passthrough_intel')
+                jail['gpu_nvidia'] = self._config.my_getboolean('gpu_passthrough_nvidia')
 
             if jail_name not in running_machines:
                 # Manually parse os-release
@@ -2353,7 +2925,7 @@ class Jail:
 
             machine = running_machines[jail_name]
 
-            # Augment the jails dict with output from machinectl
+            # Augment the dict with output from machinectl
             jail['running'] = True
             jail['os'] = machine['os'] or None
             jail['version'] = machine['version'] or None
@@ -2385,10 +2957,10 @@ class Jail:
         return 0
 
 
-# FIXME: Refactor shell_jail to use split_args similar to status, then handle the jail name
+# FIXME: Refactor shell_jail to use split_args similar to status, then handle the Jail name
     def shell(self, args):
         """
-        Opens a shell in the jail with given name.
+        Opens a shell in the Jail with given name.
         """
         try:
             machinectl = subprocess.run(['machinectl', 'shell'] + args, check=True)
@@ -2401,7 +2973,7 @@ class Jail:
 # FIXME: Break this out into two separate methods so that is_return_code doesn't need to be used
     def exec(self, cmd, is_return_code=True):
         """
-        Executes a command in the jail with given name.
+        Executes a command in the Jail with given name.
         """
         systemd_run = [
             'systemd-run',
@@ -2426,551 +2998,20 @@ class Jail:
         return systemd_run.returncode if is_return_code else systemd_run
 
 
-# FIXME: Create a GPU class and move this there
-def intel_fail(error_msg):
-    """
-    Print custom Intel error to stderr and exit.
-    """
-    extra_msg = 'disable the "gpu_passthrough_intel" setting if the problem persists'
-
-    Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
-
-
-# FIXME: Create a GPU class and move this there
-def nvidia_fail(error_msg):
-    """
-    Print custom NVIDIA error to stderr and exit.
-    """
-    extra_msg = 'disable the "gpu_passthrough_nvidia" setting if the problem persists'
-
-    Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
-
-
-# FIXME: Create a GPU class and move this there
-def test_intel_driver():
-    """
-    Runs "intel_gpu_frequency" to test the Intel driver, to make sure
-    an actual Intel GPU exists and that the driver is installed.
-    """
-    try:
-        subprocess.run(
-            'intel_gpu_frequency',
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-    except subprocess.CalledProcessError as e:
-        intel_fail(f'Failed to test Intel driver using intel_gpu_frequency: {e}')
-
-
-def is_nvidia_open_driver_installed():
-    """
-    Is the NVIDIA Open Kernel driver installed?
-    """
-    driver_version_file = Path('/proc/driver/nvidia/version')
-
-    if not driver_version_file.exists():
-        nvidia_fail('NVIDIA driver missing')
-
-    return 'Open Kernel' in driver_version_file.read_text()
-
-
-def run_nvidia_smi_command(nvidia_smi_args, is_output=False):
-    """
-    Runs the NVIDIA System Management Interface program
-
-    <https://docs.nvidia.com/deploy/nvidia-smi/index.html>
-    """
-    return subprocess.run(['nvidia-smi'] + nvidia_smi_args, check=True, capture_output=is_output)
-
-
-def get_nvidia_smi_response(nvidia_smi_args):
-    """
-    Runs the NVIDIA System Management Interface program and returns
-    the response
-
-    <https://docs.nvidia.com/deploy/nvidia-smi/index.html>
-    """
-    smi = run_nvidia_smi_command(nvidia_smi_args, True)
-
-    return smi.stdout.decode().strip()
-
-
-def install_nvidia_modules():
-    """
-    Loads the NVIDIA Unified Virtual Memory kernel module, which will
-    automatically load all other modules that are needed.
-    """
-    nvidia_uvm = 'nvidia-current-uvm'
-
-    try:
-        subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
-    except subprocess.CalledProcessError:
-        nvidia_uvm = 'nvidia-uvm'
-
-        try:
-            subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
-        except subprocess.CalledProcessError as e:
-            nvidia_fail(f'Failed to identify NVIDIA Unified Virtual Memory module: {e}')
-
-    try:
-        subprocess.run(['modprobe', nvidia_uvm], check=True)
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to load NVIDIA Unified Virtual Memory module: {e}')
-
-
-def uninstall_nvidia_modules():
-    """
-    Uninstalls all NVIDIA kernel modules.
-    """
-    nvidia_uvm = 'nvidia-current-uvm'
-
-    try:
-        subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
-    except subprocess.CalledProcessError:
-        nvidia_uvm = 'nvidia-uvm'
-
-        try:
-            subprocess.run(['modinfo', nvidia_uvm], check=True, capture_output=True)
-        except subprocess.CalledProcessError as e:
-            nvidia_fail(f'Failed to identify NVIDIA Unified Virtual Memory module: {e}')
-
-    # Persistence mode MUST be disabled in order to remove the NVIDIA
-    # Modeset module while ignoring errors
-    subprocess.run(['pkill', '-f', 'nvidia-persistenced'], stderr=subprocess.DEVNULL)
-    time.sleep(1)
-
-    try:
-        modprobe = f'modprobe -r {nvidia_uvm} nvidia-drm nvidia-modeset nvidia'
-        subprocess.run(modprobe, check=True, shell=True)
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to remove one or more NVIDIA kernel modules: {e}')
-
-
-def test_nvidia_gpu_exists():
-    """
-    Does the system actually have an NVIDIA GPU installed?
-    """
-    lspci = 'lspci -k | grep -E "VGA|3D|Display" | grep -i nvidia'
-    lspci = subprocess.run(lspci, shell=True, capture_output=True)
-
-    if not lspci.stdout.decode().strip():
-        Message.eprint('No NVIDIA GPU detected')
-        return False
-
-    if lspci.stderr:
-        Message.eprint(lspci.stderr.decode())
-        return False
-
-    return True
-
-
-def test_nvidia_driver():
-    """
-    Runs "nvidia-smi" to test the NVIDIA driver, which needs to run
-    successfully, otherwise "nvidia-container-cli list" will fail as
-    well.
-    """
-    try:
-        run_nvidia_smi_command(['-f', '/dev/null'])
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to test NVIDIA driver using nvidia-smi: {e}')
-
-
-def is_nvidia_proprietary_driver_required():
-    """
-    Does the NVIDIA Proprietary driver need to be installed? The NVIDIA
-    Open Kernel driver is only applicable to Turing models and newer.
-    This is determined by checking if the GPU's Compute Capability is
-    7.5 or higher. Anything less than this value will require the NVIDIA
-    Open Kernel driver to be replaced with the Proprietary driver on
-    TrueNAS CE Goldeye (25.10) and newer.
-
-    <https://developer.nvidia.com/blog/nvidia-releases-open-source-gpu-kernel-modules/#which_gpus_are_supported_by_open_gpu_kernel_modules>
-    <https://github.com/NVIDIA/open-gpu-kernel-modules?tab=readme-ov-file#compatible-gpus>
-    <https://docs.nvidia.com/cuda/archive/12.6.2/cuda-c-programming-guide/index.html#compute-capability>
-    <https://developer.nvidia.com/cuda/gpus>
-    <https://leimao.github.io/blog/NVIDIA-GPU-Compute-Capability>
-    """
-    # Short-circuit because TrueNAS CE versions below Goldeye already
-    # include the NVIDIA Proprietary driver
-    if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
-        return False
-
-    # Was the Open Kernel driver already replaced with the Proprietary
-    # driver?
-    if not is_nvidia_open_driver_installed():
-        return False
-
-    compute_capability = None
-
-    try:
-        nvidia_smi_args = ['--query-gpu=compute_cap', '--format=csv,noheader']
-        compute_capability = get_nvidia_smi_response(nvidia_smi_args)
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to determine NVIDIA Compute Capability: {e}')
-
-    return compute_capability and float(compute_capability) < 7.5
-
-
-def delete_old_nvidia_open_driver_backups():
-    """
-    Deletes old NVIDIA Open Kernel driver backup(s) whenever TrueNAS
-    gets upgraded because the Proprietary driver will get replaced with
-    the latest Open Kernel driver.
-    """
-    sysext_dir = Path(SYSEXT_PATH)
-
-    for back_up_file in list(sysext_dir.glob('nvidia-open-truenas*.raw')):
-        ext_version = re.search(r'nvidia-open-truenas-([\d.]+).raw', str(back_up_file))
-        ext_version = ext_version.group(1) if ext_version else None
-
-        if ext_version and parse_version(ext_version) == parse_version(System.get_truenas_version()):
-            continue
-
-        back_up_file.unlink()
-
-
-def download_nvidia_proprietary_driver():
-    """
-    Downloads the NVIDIA Proprietary driver when applicable.
-
-    <https://github.com/zzzhouuu/truenas-nvidia-drivers>
-    <https://truenas-drivers.zhouyou.info/index.html>
-    <https://forums.truenas.com/t/nvidia-kernel-module-change-in-truenas-25-10-what-this-means-for-you/51070>
-    <https://forums.truenas.com/t/nvidia-compatible-driver-test-for-truenas-25-10-goldeye/53395>
-    <https://www.reddit.com/r/truenas/comments/1rn9hom/running_a_legacy_nvidia_gpu_gtx_1070_on_truenas>
-    """
-    os_version = System.get_truenas_version()
-    base_driver_url = 'https://truenas-drivers.zhouyou.info'
-    driver_url = f'{base_driver_url}/{os_version}/nvidia.raw'
-    checksum_url = f'{base_driver_url}/{os_version}/nvidia.raw.sha256'
-    driver_file = Path('/tmp/nvidia.raw')
-    checksum_file = Path('/tmp/nvidia.raw.sha256')
-
-    downloader = Downloader(checksum_url, checksum_file)
-
-    if not downloader.get():
-        nvidia_fail('Failed to download the NVIDIA Proprietary driver checksum')
-
-    downloader = Downloader(driver_url, driver_file)
-    digest = checksum_file.read_text().strip()
-    checksum_file.unlink(missing_ok=True)
-
-    # Validate hash to ensure a successful download
-    if not downloader.get_and_validate(digest, True):
-        nvidia_fail('Failed to download the NVIDIA Proprietary driver system extension')
-
-    return driver_file
-
-
-def get_nvidia_proprietary_driver_file():
-    """
-    Returns the NVIDIA Proprietary driver file as a Path object.
-    """
-    return Path(f'{SYSEXT_PATH}/nvidia.raw')
-
-
-def get_nvidia_open_driver_backup_file():
-    """
-    Returns the NVIDIA Open Kernel driver backup file as a Path object.
-    """
-    os_version = System.get_truenas_version()
-
-    return Path(f'{SYSEXT_PATH}/nvidia-open-truenas-{os_version}.raw')
-
-
-def install_nvidia_proprietary_driver():
-    """
-    Replaces the NVIDIA Open Kernel driver with the Proprietary driver
-    when the GPU's compute capability is below 7.5, otherwise a check
-    will be made to determine if the Proprietary driver needs to be
-    upgraded due to TrueNAS CE being upgraded for versions 25.10 and
-    higher.
-
-    <https://github.com/zzzhouuu/truenas-nvidia-drivers>
-    <https://truenas-drivers.zhouyou.info/index.html>
-    <https://forums.truenas.com/t/nvidia-kernel-module-change-in-truenas-25-10-what-this-means-for-you/51070>
-    <https://forums.truenas.com/t/nvidia-compatible-driver-test-for-truenas-25-10-goldeye/53395>
-    <https://www.reddit.com/r/truenas/comments/1rn9hom/running_a_legacy_nvidia_gpu_gtx_1070_on_truenas>
-    """
-    # Was the NVIDIA Open Kernel driver already replaced with the NVIDIA
-    # Proprietary driver?
-    if not is_nvidia_open_driver_installed():
-        return
-
-    # Delete old backups to clear up space before proceeding with
-    # installing the latest Proprietary driver
-    delete_old_nvidia_open_driver_backups()
-
-    driver_file = download_nvidia_proprietary_driver()
-
-    # Temporarily disable the "Install NVIDIA Drivers" configuration
-    # setting and uninstall the Open Kernel modules/driver
-    uninstall_nvidia_modules()
-    System.toggle_nvidia_drivers_setting(False)
-    System.toggle_system_resources_dataset(True)
-
-    is_installed = False
-    installed_driver_file = get_nvidia_proprietary_driver_file()
-    backup_driver_file = get_nvidia_open_driver_backup_file()
-
-    try:
-        # Backup the existing driver, but only if the backup doesn't
-        # already exist to prevent the original from getting clobbered
-        if installed_driver_file.is_file() and not backup_driver_file.is_file():
-            shutil.move(installed_driver_file, backup_driver_file)
-
-        # Move the NVIDIA Proprietary driver while the /usr dataset is
-        # editable
-        is_installed = shutil.move(driver_file, installed_driver_file)
-    except FileNotFoundError:
-        nvidia_fail('Downloaded NVIDIA Proprietary driver does not exist')
-    except (PermissionError, OSError, shutil.Error) as e:
-        nvidia_fail(f'Failed to move the NVIDIA Proprietary driver: {e}')
-    except Exception as e:
-        nvidia_fail(f'Failure occurred while moving the NVIDIA Proprietary driver: {e}')
-    finally:
-        # Restore the existing driver on failure; otherwise delete it
-        # since the driver could always be reinstalled manually
-        if not is_installed and backup_driver_file.is_file():
-            shutil.move(backup_driver_file, installed_driver_file)
-
-    # Re-enable the "Install NVIDIA Drivers" configuration setting to
-    # automatically merge the system extensions, then install the
-    # modules
-    System.toggle_system_resources_dataset(False)
-    System.toggle_nvidia_drivers_setting(True)
-    install_nvidia_modules()
-
-    # If all has gone according to plan, the Open Kernel driver should
-    # no longer be installed; if it is, then something went wrong
-    if is_nvidia_open_driver_installed():
-        nvidia_fail('Failed to install the NVIDIA Proprietary driver')
-
-    # Make sure "nvidia-smi" still works with the Proprietary driver
-    test_nvidia_driver()
-
-
-def enable_nvidia_persistence_mode():
-    """
-    Enables NVIDIA Persistence mode to avoid repetitively initializing
-    the GPU, which will also ensure that the NVIDIA Modeset module gets
-    created and initialized so that it can be bind mounted to the jail.
-    """
-    try:
-        subprocess.run(['nvidia-persistenced'], check=True, stderr=subprocess.DEVNULL)
-    except subprocess.CalledProcessError as persistenced_error:
-        persistence_mode = None
-
-        try:
-            # Was persistence mode previously enabled?
-            nvidia_smi_args = ['--query-gpu=persistence_mode', '--format=csv,noheader']
-            persistence_mode = get_nvidia_smi_response(nvidia_smi_args)
-        except subprocess.CalledProcessError as smi_error:
-            nvidia_fail(f'Failed to determine NVIDIA Persistence Mode status: {smi_error}')
-
-        if persistence_mode and 'Enabled' not in persistence_mode:
-            nvidia_fail(f'Failed to initialize "NVIDIA Persistence Mode": {persistenced_error}')
-
-
-def get_nvidia_driver_dependency_list(is_libraries=False):
-    """
-    Returns all the NVIDIA GPU dependencies that may need to be bind
-    mounted to the jail.
-    """
-    nvidia_container_cli = ['nvidia-container-cli', 'list']
-
-    if is_libraries:
-        nvidia_container_cli.append('--libraries')
-
-    dependencies = ''
-
-    try:
-        dependencies = subprocess.run(nvidia_container_cli, check=True, capture_output=True)
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to identify NVIDIA driver files: {e}')
-
-    return dependencies and dependencies.stdout.decode().split('\n')
-
-
-def passthrough_intel(is_gpu_passthrough_intel, systemd_nspawn_extra_args):
-    """
-    Enables Intel GPU passthrough from the host to the jail.
-    """
-    if not is_gpu_passthrough_intel:
-        return
-
-    # Does the system actually have an Intel GPU installed?
-    lspci = 'lspci -k | grep -E "VGA|3D|Display" | grep -i intel'
-    lspci = subprocess.run(lspci, shell=True, capture_output=True)
-
-    if not lspci.stdout.decode().strip():
-        nvidia_fail('No Intel GPU detected')
-    if lspci.stderr:
-        nvidia_fail(lspci.stderr.decode())
-
-    dri_path = Path('/dev/dri')
-
-    if not dri_path.exists():
-        intel_fail('No Intel GPU detected')
-
-    # This will fail when an Intel GPU wasn't detected or there's a
-    # problem with the Intel driver. An additional test may be performed
-    # inside the jail by executing the following commands:
-    #
-    # $ sudo install ffmpeg
-    # $ curl -o bunny.mp4 https://www.w3schools.com/html/mov_bbb.mp4
-    # $ ffmpeg -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi -i bunny.mp4 -f null - && echo 'SUCCESS!'
-    test_intel_driver()
-
-    systemd_nspawn_extra_args.append(f'--bind={dri_path}')
-
-
-def passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, jail_name):
-    """
-    Enables NVIDIA GPU passthrough from the host to the jail.
-    """
-    jail_rootfs_path = System.get_jail_rootfs_path(jail_name)
-    ld_config_file = jail_rootfs_path / f'etc/ld.so.conf.d/{SHORTNAME}-nvidia.conf'
-
-    # Should the config file be deleted, if it was created when
-    # passthrough was previously enabled?
-    if not is_gpu_passthrough_nvidia:
-        print('Deleting the dynamic libraries config file')
-        ld_config_file.unlink(missing_ok=True)
-        return
-
-    if not test_nvidia_gpu_exists():
-        sys.exit(1)
-
-    # Make sure the "Install NVIDIA Drivers" configuration setting is
-    # enabled, then install the modules and driver
-    System.toggle_nvidia_drivers_setting(True)
-    install_nvidia_modules()
-    test_nvidia_driver()
-
-    # Replace the NVIDIA Open Kernel driver with the NVIDIA Proprietary
-    # driver when applicable
-    if is_nvidia_proprietary_driver_required():
-        install_nvidia_proprietary_driver()
-
-    # Enable Persistence mode to ensure that the NVIDIA Modeset module
-    # gets installed and to avoid repetitive GPU initialization
-    enable_nvidia_persistence_mode()
-
-    # Get list of libraries
-    nvidia_libraries = get_nvidia_driver_dependency_list(True)
-    nvidia_libraries = set([x for x in nvidia_libraries if x])
-
-    # Get full list of files, excluding library files
-    nvidia_files = get_nvidia_driver_dependency_list()
-    nvidia_files = list(set([x for x in nvidia_files if x]) ^ nvidia_libraries)
-
-    # Ensure "nvidia-smi" is included just in case it wasn't included in
-    # the list returned by "nvidia-container-cli"; if there's a
-    # duplicate, it will automatically be excluded downstream
-    nvidia_files.append('/usr/bin/nvidia-smi')
-
-    # Because TrueNAS CE Goldeye replaced the NVIDIA Proprietary driver
-    # with the NVIDIA Open Kernel driver, the library files, devices,
-    # modules, etc. all need to be bind mounted, especially those that
-    # exist directly in the root Multiarch directory
-    nvidia_mounts = set()
-    library_directories = set()
-
-    for file_path in nvidia_files:
-        if not Path(file_path).exists():
-            # Exclude files that don't exist
-            print(f"Skipped mounting {file_path}, it doesn't exist on the host...")
-            continue
-
-        # All files except for devices should be read-only
-        bind_type = 'bind' if file_path.startswith('/dev/') else 'bind-ro'
-        nvidia_mounts.add(f'--{bind_type}={file_path}')
-
-    # Add library files that are directly in the root Multiarch
-    # directory to the list of NVIDIA bind mounts because the Multiarch
-    # directory MUST NOT be bind mounted to avoid it from getting
-    # clobbered in the jail
-    for file_path in nvidia_libraries:
-        if not Path(file_path).exists():
-            # Exclude files that don't exist
-            print(f"Skipped mounting {file_path}, it doesn't exist on the host...")
-            continue
-
-        parent_dir = str(Path(file_path).parent)
-
-        if parent_dir == MULTIARCH_ROOT_PATH:
-            # Mount library files that are directly in the root
-            # Multiarch path
-            nvidia_mounts.add(f'--bind-ro={file_path}')
-            continue
-
-        nvidia_mounts.add(f'--bind-ro={parent_dir}')
-        library_directories.add(parent_dir)
-
-    nvidia_mounts = list(nvidia_mounts)
-    nvidia_mounts.sort()
-
-    # Does the parent directory exist for config file?
-    if not ld_config_file.parent.exists():
-        nvidia_fail(f'ld.so.conf.d directory is missing inside "{jail_name}"')
-
-    if library_directories:
-        print('\n'.join(x for x in library_directories), file=ld_config_file.open('w'))
-
-        # Run ldconfig inside systemd-nspawn jail with the NVIDIA mounts
-        # to ensure that the libraries get linked dynamically
-        #
-        # NOTE: The following can only be executed while the jail is NOT
-        # running, which is why exec_jail() cannot be used here. An
-        # assumption is being made that the jail is down and will be
-        # brought up automatically/manually downstream. This is why
-        # "systemd-nspawn" is being used instead of "systemd-run".
-        try:
-            systemd_nspawn = [
-                'systemd-nspawn',
-                '--quiet',
-                f'--machine={jail_name}',
-                f'--directory={jail_rootfs_path}',
-                *nvidia_mounts,
-                'ldconfig',
-            ]
-
-            subprocess.run(systemd_nspawn, check=True)
-        except subprocess.CalledProcessError as e:
-            nvidia_fail(f'Failed to run ldconfig inside "{jail_name}": {e}')
-
-    systemd_nspawn_extra_args += nvidia_mounts
-
-
-def get_nvidia_driver_version():
-    driver_version = None
-
-    try:
-        nvidia_smi_args = ['--query-gpu=driver_version','--format=csv,noheader']
-        driver_version = get_nvidia_smi_response(nvidia_smi_args)
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to determine NVIDIA driver version: {e}')
-
-    return driver_version
-
-
 def nvidia_proprietary_driver_install_or_uninstall(**driver_options):
-    return Jail().install_or_uninstall_nvidia_proprietary_driver(**driver_options)
+    return GPU().install_or_uninstall_nvidia_proprietary_driver(**driver_options)
 
 
 def exec_jail(jail_name, cmd, is_return_code=True):
     """
-    Executes a command in the jail with given name.
+    Executes a command in the Jail with given name.
     """
     return Jail(jail_name).exec(cmd, is_return_code)
 
 
 def status_jail(jail_name, args):
     """
-    Shows the status of the systemd service wrapping the jail with the
+    Shows the status of the systemd service wrapping the Jail with the
     given name.
     """
     return Jail(jail_name).show_status(args)
@@ -2978,28 +3019,28 @@ def status_jail(jail_name, args):
 
 def log_jail(jail_name, args):
     """
-    Shows the log file of the jail with given name.
+    Shows the log file of the Jail with given name.
     """
     return Jail(jail_name).show_log(args)
 
 
 def shell_jail(args):
     """
-    Opens a shell in the jail with given name.
+    Opens a shell in the Jail with given name.
     """
     return Jail().shell(args)
 
 
 def start_jail(jail_name):
     """
-    Starts jail with given name.
+    Starts Jail with given name.
     """
     return Jail(jail_name).start()
 
 
 def restart_jail(jail_name):
     """
-    Restart jail with given name.
+    Restart Jail with given name.
     """
     return Jail(jail_name).restart()
 
@@ -3012,40 +3053,43 @@ def list_images(cloud):
 
 
 def create_jail(**create_options):
+    """
+    Creates a new Jail.
+    """
     return Jail().create(**create_options)
 
 
 def edit_jail(jail_name):
     """
-    Edit jail with given name.
+    Edit Jail with given name.
     """
     return Jail(jail_name).edit()
 
 
 def stop_jail(jail_name):
     """
-    Stop jail with given name and wait until stopped.
+    Stop Jail with given name and wait until stopped.
     """
     return Jail(jail_name).stop()
 
 
 def remove_jail(jail_name):
     """
-    Remove jail with given name.
+    Remove Jail with given name.
     """
     return Jail(jail_name).remove()
 
 
 def list_jails():
     """
-    List all available and running jails.
+    List all available and running Jails.
     """
     return Jail().list()
 
 
 def startup_jails():
     """
-    Start all jails that are configured with the startup flag.
+    Start all Jails that are configured with the startup flag.
     """
     return Jail().startup()
 
@@ -3070,7 +3114,7 @@ def add_parser(subparser, **kwargs):
     # Always add help except for when explicitly disabled
     is_add_help = kwargs.get('add_help', True)
 
-    # Commands having additional arguments after the jail name
+    # Commands having additional arguments after the Jail name
     is_split_args = kwargs.pop('split_args', False)
 
     # Additional positional arguments
@@ -3137,7 +3181,7 @@ def init_commands(parser):
                 jail_name_help | {'nargs': '?'},
                 {
                     'name_or_flags': '--cloud',
-                    'help': 'Install cloud variant of the Linux distribution; allows the jail to be provisioned using cloud-init; requires --distro and --release',
+                    'help': 'Install cloud variant of the Linux distribution; allows the Jail to be provisioned using cloud-init; requires --distro and --release',
                     'type': int,
                     'choices': [0, 1],
                 },
@@ -3151,7 +3195,7 @@ def init_commands(parser):
                 },
                 {
                     'name_or_flags': '--hostname',
-                    'help': "Custom internal Hostname inside the jail; omitting will default to using the jail's name",
+                    'help': "Custom internal Hostname inside the Jail; omitting will default to using the Jail's name",
                 },
                 {
                     'name_or_flags': '--seccomp',
@@ -3161,13 +3205,13 @@ def init_commands(parser):
                 },
                 {
                     'name_or_flags': '--startup',
-                    'help': f'Start this jail when running: {SCRIPT_NAME} startup',
+                    'help': f'Start this Jail when running: {SCRIPT_NAME} startup',
                     'type': int,
                     'choices': [0, 1],
                 },
                 {
                     'name_or_flags': '--start',
-                    'help': 'Start jail after create',
+                    'help': 'Start Jail after create',
                     'action': 'store_true',
                 },
                 {
@@ -3195,13 +3239,13 @@ def init_commands(parser):
         },
         {
             'name': 'edit',
-            'help': f'Edit jail config with "{System.get_text_editor()}" text editor',
+            'help': f'Edit Jail config with "{System.get_text_editor()}" text editor',
             'func': edit_jail,
             'options_or_positional_args': [jail_name_help.copy()],
         },
         {
             'name': 'exec',
-            'help': 'Execute a command in the jail',
+            'help': 'Execute a command in the Jail',
             'func': exec_jail,
             'split_args': True,
             'options_or_positional_args': [
@@ -3215,7 +3259,7 @@ def init_commands(parser):
         },
         {
             'name': 'images',
-            'help': 'List available images to create jails from',
+            'help': 'List available images to create Jails from',
             'func': list_images,
             'options_or_positional_args': [
                 {
@@ -3227,12 +3271,12 @@ def init_commands(parser):
         },
         {
             'name': 'list',
-            'help': 'List jails',
+            'help': 'List Jails',
             'func': list_jails,
         },
         {
             'name': 'log',
-            'help': 'Show jail log',
+            'help': 'Show Jail log',
             'func': log_jail,
             'split_args': True,
             'options_or_positional_args': [
@@ -3251,7 +3295,7 @@ def init_commands(parser):
             'options_or_positional_args': [
                 {
                     'name_or_flags': '--action',
-                    'help': 'Start jail after create',
+                    'help': 'Install or uninstall',
                     'choices': ['install', 'uninstall'],
                     'required': True,
                 },
@@ -3259,19 +3303,19 @@ def init_commands(parser):
         },
         {
             'name': 'remove',
-            'help': 'Remove a jail',
+            'help': 'Remove a Jail',
             'func': remove_jail,
             'options_or_positional_args': [jail_name_help.copy()],
         },
         {
             'name': 'restart',
-            'help': 'Restart a running jail',
+            'help': 'Restart a running Jail',
             'func': restart_jail,
             'options_or_positional_args': [jail_name_help.copy()],
         },
         {
             'name': 'shell',
-            'help': 'Open a shell in running jail (alias for machinectl shell)',
+            'help': 'Open a shell in running Jail (alias for machinectl shell)',
             'func': shell_jail,
             'add_help': False,
             'options_or_positional_args': [
@@ -3284,18 +3328,18 @@ def init_commands(parser):
         },
         {
             'name': 'start',
-            'help': 'Start a jail',
+            'help': 'Start a Jail',
             'func': start_jail,
             'options_or_positional_args': [jail_name_help.copy()],
         },
         {
             'name': 'startup',
-            'help': 'Start selected jails',
+            'help': 'Start selected Jails',
             'func': startup_jails,
         },
         {
             'name': 'status',
-            'help': 'Show jail status',
+            'help': 'Show Jail status',
             'func': status_jail,
             'split_args': True,
             'options_or_positional_args': [
@@ -3309,7 +3353,7 @@ def init_commands(parser):
         },
         {
             'name': 'stop',
-            'help': 'Stop a running jail',
+            'help': 'Stop a running Jail',
             'func': stop_jail,
             'options_or_positional_args': [jail_name_help.copy()],
         },
@@ -3345,11 +3389,11 @@ def show_help_when_needed(parser, commands):
 
             # Edge case for some commands
             if is_split_args and jail_name:
-                # Ignore all args after the jail name
+                # Ignore all args after the Jail name
                 args_to_parse = split_at_string(args_to_parse, jail_name)[0]
 
-                # Add back the jail_name as it may be a required positional to
-                # avoid the except clause below
+                # Add back the jail_name as it may be a required
+                # positional to avoid the except clause below
                 args_to_parse += [jail_name]
 
                 # Parse one more time...
@@ -3370,8 +3414,9 @@ def show_help_when_needed(parser, commands):
 
 # FIXME: Create Command class and move this there
 def run_command(parser):
-    # Parse to find command and function and ignore unknown args, which may be
-    # present, such as args intended to pass through to systemd-run
+    # Parse to find command and function and ignore unknown args, which
+    # may be present, such as args intended to pass through to
+    # systemd-run
     args = vars(parser.parse_known_args()[0])
     command = args.pop('command', None)
     jail_name = args.get('jail_name')
@@ -3384,7 +3429,7 @@ def run_command(parser):
         # Parse args and show error for unknown args
         parser.parse_args(args_to_parse)
 
-        if Message.confirm('Create a new jail?', 'y'):
+        if Message.confirm('Create a new Jail?', 'y'):
             print()
             sys.exit(Jail().create())
 
@@ -3400,7 +3445,7 @@ def run_command(parser):
         jlmkr_args, remaining_args = split_at_string(args_to_parse, jail_name)
 
         if remaining_args and remaining_args[0] != '--':
-            # Add '--' after the jail name to ensure further args
+            # Add '--' after the Jail name to ensure further args
             #
             # Example:
             # --help or --version, are captured as systemd_nspawn_user_args
