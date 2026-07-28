@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Create persistent Linux 'jails' on TrueNAS CE, with full access to \
+Create persistent Linux 'Jails' on TrueNAS CE, with full access to \
 all files via bind mounts, thanks to systemd-nspawn!
 """
 
@@ -495,23 +495,82 @@ class Chroot:
 
 
 class Jail:
-    def __init__(self, name=None, system_path=None, rootfs_path=None, config=None):
+    def __init__(self, name=None):
         self._name = name
-        self._system_path = system_path
-        self._rootfs_path = rootfs_path
-        self._config = config
-        self._kill_event = Event()
         self._return_code = 0
 
 
     @staticmethod
-    def _get_all_jail_names():
+    def _get_jail_os_info(jail_name):
+        os_info = {}
+
+        with Chroot(get_jail_rootfs_path(jail_name)):
+            # Use chroot to correctly resolve os-release symlink (for nixos)
+            for os_release in ['/etc/os-release', '/usr/lib/os-release']:
+                try:
+                    os_release = Path(os_release).read_text('utf-8')
+                    os_release = csv.reader(os_release.splitlines(), delimiter='=')
+                    os_info = dict(os_release)
+                    break
+                except (OSError, FileNotFoundError, PermissionError, UnicodeDecodeError):
+                    # Ignore failure and just continue
+                    pass
+
+        return os_info
+
+
+    @staticmethod
+    def _is_name_available(name, warn=True):
+        """
+        Confirms if a jail name is available for use.
+        """
+        if not get_jail_path(name).exists():
+            return True
+
+        if warn:
+            print()
+            eprint(f'{RED}A Jail with this name, "{name}", already exists.{NORMAL}')
+
+        return False
+
+
+    @staticmethod
+    def _is_valid_name_or_hostname(name):
+        """
+        Confirms that the jail name or hostname matches the required format.
+        """
+        if (isinstance(name, str)
+            and re.match(r'^[.a-zA-Z0-9-]{1,64}$', name)
+            and not name.startswith('.')
+            and '..' not in name
+        ):
+            return True
+
+        dprint(
+            f"""
+            {YELLOW}{BOLD}WARNING: INVALID NAME{NORMAL}
+    
+            A valid name consists of:
+            - allowed characters (alphanumeric, dash, dot)
+            - no leading or trailing dots
+            - no sequences of multiple dots
+            - max 64 characters
+            """,
+            True
+        )
+
+        return False
+
+
+    @staticmethod
+    def _get_all_names():
         try:
             return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
         except FileNotFoundError:
             return []
 
 
+# FIXME: Create System class and move this there
     @staticmethod
     def _get_mount_point(path):
         """
@@ -525,33 +584,135 @@ class Jail:
         return path
 
 
+# FIXME: Create System class and move this there
     @staticmethod
-    def _create_zfs_dataset(absolute_path):
+    def _get_relative_path_in_jailmaker_dir(absolute_path):
+        return absolute_path.relative_to(SCRIPT_DIR_PATH)
+
+
+# FIXME: Create System class and move this there
+    @staticmethod
+    def _get_zfs_dataset(path):
         """
-        Create a ZFS dataset inside the Jailmaker directory at the
-        provided absolute path.
-
-        Examples:
-        - /mnt/mypool/jailmaker/jails
-        - /mnt/mypool/jailmaker/jails/newjail
+        Get ZFS dataset path.
         """
-        relative_path = get_relative_path_in_jailmaker_dir(absolute_path)
-        dataset_to_create = get_zfs_base_path() / relative_path
+        def _clean_field(field):
+            # Restore spaces that were encoded
+            #
+            # <https://github.com/openzfs/zfs/issues/11182>
+            return field.replace('\\040', ' ')
 
-        eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
+        path = str(path.resolve())
+        mounts = Path('/proc/mounts')
 
-        # subprocess.CalledProcessError will be caught by create_jail()
-        subprocess.run(['zfs', 'create', dataset_to_create], check=True)
+        with mounts.open('r') as f:
+            for line in f:
+                fields = line.split()
+                relative_path = fields[0]
+                absolute_path = fields[1]
+                fs_type = fields[2]
+
+                if 'zfs' == fs_type and path == _clean_field(absolute_path):
+                    return _clean_field(relative_path)
+
+        return ''
+
+
+# FIXME: Create a Message class and move this there
+    @staticmethod
+    def _input_with_default(prompt, default):
+        """
+        Ask user for input with a default value already provided.
+        """
+        readline.set_startup_hook(lambda: readline.insert_text(default))
+
+        try:
+            return input(f'{GREEN}{prompt}{NORMAL}')
+        finally:
+            readline.set_startup_hook()
 
 
     @staticmethod
-    def get_lxc_images(is_cloud_variant):
+    def get_lxc_images(
+        jail_name=None,
+        jail_path=None,
+        jail_rootfs_path=None,
+        distro=None,
+        release=None,
+        is_cloud_variant=False
+    ):
         """
-        Returns the list of available LXC images to use to create a Jail.
+        Fetches the Jip-Hop LXC download script and executes it to return a
+        list available images to create jails from.
         """
-        return run_lxc_download_script(is_cloud_variant=is_cloud_variant)
+        arch = 'amd64'
+        lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
+        lxc_cache = lxc_dir / 'cache'
+        lxc_download_script = lxc_dir / 'lxc-download.sh'
+        env_vars = {'LXC_CACHE_PATH': str(lxc_cache)}
+
+        # Create the LXC directories when needed
+        lxc_dir.mkdir(parents=True, exist_ok=True)
+        lxc_dir.chmod(0o755)
+
+        lxc_cache.mkdir(parents=True, exist_ok=True)
+        lxc_cache.chmod(0o755)
+
+        try:
+            if lxc_download_script.stat().st_uid != 0:
+                lxc_download_script.unlink()
+        except FileNotFoundError:
+            pass
+
+        # Get the LXC download script if not present locally (or when the
+        # hash doesn't match)
+        if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
+            urllib.request.urlretrieve(DOWNLOAD_SCRIPT_URL, lxc_download_script)
+
+            if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
+                eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
+                return 1
+
+        lxc_download_script.chmod(0o700)
+
+        lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
+
+        if None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
+            # List images
+            lxc_download = [lxc_download_script, '--list', f'--arch={arch}'] + lxc_cloud_variant
+            lxc_list = subprocess.Popen(lxc_download, stdout=subprocess.PIPE, env=env_vars)
+
+            for line in iter(lxc_list.stdout.readline, b''):
+                line = line.decode().strip()
+
+                # Filter out the known incompatible distros
+                exclude = r'^(alpine|amazonlinux|busybox|devuan|funtoo|openwrt|plamo|voidlinux)\s'
+
+                if not re.match(exclude, line):
+                    print(line)
+
+            return lxc_list.wait()
+
+        try:
+            lxc_download = [
+                lxc_download_script,
+                f'--name={jail_name}',
+                f'--path={jail_path}',
+                f'--rootfs={jail_rootfs_path}',
+                f'--arch={arch}',
+                f'--dist={distro}',
+                f'--release={release}',
+            ]
+
+            subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
+        except subprocess.CalledProcessError as e:
+            eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
+            return e.returncode
+
+        return 0
 
 
+# FIXME: Create an NVIDIA class and move this there
     @staticmethod
     def install_or_uninstall_nvidia_proprietary_driver(**driver_options):
         """
@@ -627,7 +788,32 @@ class Jail:
         return 0
 
 
+    def _is_running(self):
+        if not self._name:
+            return False
+
+        try:
+            subprocess.run(['machinectl', 'show', self._name], check=True, capture_output=True)
+        except subprocess.CalledProcessError:
+            return False
+
+        return True
+
+
     def _add_hook(self, systemd_run_extra_args, hook_command, hook_type):
+        def _systemd_escape_path(file):
+            """
+            Escape path containing spaces, while properly handling backslashes in filenames.
+
+            <https://manpages.debian.org/bookworm/systemd/systemd.syntax.7.en.html#QUOTING>
+            <https://manpages.debian.org/bookworm/systemd/systemd.service.5.en.html#COMMAND_LINES>
+            """
+            file = map(lambda char: r'\s' if char == ' ' else '\\\\' if char == '\\' else char, str(file))
+
+            return ''.join(file)
+
+
+
         if not hook_command:
             return
 
@@ -644,11 +830,19 @@ class Jail:
             print(hook_command, file=hook_file.open('w'))
 
         hook_file.chmod(0o700)
-        systemd_run_extra_args += [f'--property={hook_type}={systemd_escape_path(hook_file)}']
+        systemd_run_extra_args += [f'--property={hook_type}={_systemd_escape_path(hook_file)}']
 
 
     def _set_system_path(self):
         self._system_path = get_jail_path(self._name)
+
+
+    def _set_rootfs_path(self):
+        self._rootfs_path = get_jail_rootfs_path(self._name)
+
+
+    def _init_kill_event(self):
+        self._kill_event = Event()
 
 
     def _kill(self):
@@ -764,6 +958,338 @@ class Jail:
         print()
 
 
+    def _init_config(self):
+        self._config = KeyValueParser()
+
+        # Read default config to fall back to default values for keys
+        # not found in the jail_config_path file
+        self._config.read_default_string(DEFAULT_CONFIG)
+
+
+    def _parse_config_file(self, jail_config_path):
+        self._init_config()
+
+        try:
+            with jail_config_path.open('r') as fp:
+                self._config.my_read_file(fp)
+        except FileNotFoundError:
+            eprint(f'Unable to find config file: {jail_config_path}')
+            return None
+
+        return self._config
+
+
+    def _init_config_from_template(self, config_path, is_interactive):
+        """
+        Reads the config options from either STDIN, from a config template
+        stored in a file, or from an interactive session with a text editor.
+        The options read will replace the default options.
+        """
+        if config_path:
+            # Read and initialize from STDIN
+            if config_path == '-':
+                print('Reading options from config template entered via STDIN.')
+                print(f'{GREEN}Enter the config options on a new line, then press CTRL+D when done.{NORMAL}')
+
+                self._config.my_read_string(sys.stdin.read())
+
+                print('Options read from STDIN successful.')
+                return
+
+            # Read and initialize from file
+            print(f'Reading options from config template: {config_path}.')
+
+            if not self._config.my_read(config_path):
+                fail(f'Failed to read config template {config_path}. Exiting!')
+
+            print('Options read from file successful.')
+            return
+
+        if not (is_interactive and agree('Do you wish to create a jail from a config template?', 'n')):
+            print('No config template to read from... continuing...')
+            return
+
+        # Read and initialize from interactive text editor
+        print('Reading options from config template entered via interactive text editor.')
+
+        dprint(
+            """
+            A text editor will open so you can provide the config template.
+    
+            1. Please copy your config
+            2. Paste it into the text editor
+            3. Save and close the text editor
+            """
+        )
+
+        input(f'{GREEN}Press Enter to open the text editor.{NORMAL}')
+
+        with tempfile.NamedTemporaryFile(mode='w+t') as fp:
+            subprocess.call([get_text_editor(), fp.name])
+
+            fp.seek(0)
+            self._config.my_read_file(fp)
+
+            print('Options read from text editor successful.')
+
+
+    def _init_config_from_cli(self, create_options):
+        """
+        Reads the config options from the CLI arguments. The values read
+        will replace the default options.
+        """
+        is_user_override = False
+        is_start_now = create_options.pop('start')
+        is_cli_cloud_variant = create_options.get('cloud') is not None
+        is_cli_distro = create_options.get('distro') is not None
+        is_cli_release = create_options.get('release') is not None
+
+        if is_cli_distro and not is_cli_release:
+            fail('You must specify the --release when using --distro.')
+        if is_cli_release and not is_cli_distro:
+            fail('You must specify the --distro when using --release.')
+        if is_cli_cloud_variant and not (is_cli_release and is_cli_release):
+            fail('You must specify the --distro and --release when using --cloud.')
+
+        options = [
+            'distro',
+            'gpu_passthrough_intel',
+            'gpu_passthrough_nvidia',
+            'hostname',
+            'release',
+            'seccomp',
+            'startup',
+        ]
+
+        for option in options:
+            value = create_options.get(option)
+
+            # String, non-empty list of args or int
+            if value is not None and (isinstance(value, int) or len(value)):
+                print(f'Overriding {option} config value with {value}.')
+
+                self._config.my_set(option, value)
+                is_user_override = True
+
+        if is_cli_cloud_variant:
+            self._config.my_set('cloud', create_options.get('cloud'))
+            is_user_override = True
+
+        cli_systemd_nspawn_user_args = create_options.get('systemd_nspawn_user_args')
+
+        if cli_systemd_nspawn_user_args:
+            print(f'Appending additional systemd-nspawn flags from CLI to config template.')
+
+            cli_systemd_nspawn_user_args = '\n'.join(cli_systemd_nspawn_user_args)
+
+            systemd_nspawn_user_args = self._config.my_get('systemd_nspawn_user_args')
+            systemd_nspawn_user_args = systemd_nspawn_user_args + '\n' + cli_systemd_nspawn_user_args
+
+            self._config.my_set('systemd_nspawn_user_args', systemd_nspawn_user_args)
+            is_user_override = True
+
+        if not is_user_override:
+            dprint(
+                f"""
+                HINT: Run `{SCRIPT_NAME} create` without jail_name for an interactive 
+                config; or use CLI args to override the default and/or template 
+                options. 
+                
+                For more info, run: `{SCRIPT_NAME} create --help`
+                """
+            )
+
+        return is_start_now
+
+
+    def _init_config_from_user_input(self, create_options, is_interactive, is_start_now):
+        """
+        Reads the config options from user inputs. The values read will
+        replace the default options.
+        """
+# FIXME: Create a Message class and move this there
+        def _ask_custom_hostname(hostname=None):
+            while True:
+                prompt = 'Enter hostname for jail (press ENTER or leave blank to use jail name): '
+                hostname = self._input_with_default(prompt, hostname).strip()
+
+                if not hostname:
+                    return ''
+
+                if not self._is_valid_name_or_hostname(hostname):
+                    continue
+
+                return hostname
+
+# FIXME: Create a Message class and move this there
+        def _agree_with_default(config, key, question):
+            default_answer = 'y' if config.my_getboolean(key) else 'n'
+            config.my_set(key, agree(question, default_answer))
+
+
+        if not is_interactive:
+            return is_start_now
+
+        print()
+
+        # Set the hostname only if it wasn't already set via CLI or a config
+        # template, falling back to the jail name when necessary
+        if not self._config.my_get('hostname'):
+            self._config.my_set('hostname', _ask_custom_hostname(self._name) or self._name)
+
+        is_cli_distro = create_options.get('distro') is not None
+        is_cli_release = create_options.get('release') is not None
+        is_cli_gpu_passthrough_intel = create_options.get('gpu_passthrough_intel') is not None
+        is_cli_gpu_passthrough_nvidia = create_options.get('gpu_passthrough_nvidia') is not None
+        is_cli_startup = create_options.get('startup') is not None
+        is_config_cloud_variant = self._config.my_getboolean('cloud')
+        config_distro = self._config.my_get('distro')
+        config_release = self._config.my_get('release')
+
+        variant = ('cloud' if is_config_cloud_variant else 'default') + ' variant'
+        recommended_prompt = f'Install the recommended image ({config_distro} {config_release} - {variant})?'
+
+        if not is_cli_distro and not is_cli_release and not agree(recommended_prompt, 'y'):
+            dprint(
+                f"""
+                {YELLOW}{BOLD}WARNING: ADVANCED USAGE{NORMAL}
+    
+                You may now choose from a list which distro to install.
+                But not all of them may work with {SCRIPT_NAME} since these images are made for LXC.
+                Distros based on systemd probably work (e.g. Ubuntu, Arch Linux and Rocky Linux).
+                """
+            )
+
+            input(f'{GREEN}Press Enter to continue...{NORMAL}')
+            print()
+
+            if not is_config_cloud_variant:
+                print()
+                _agree_with_default(
+                    self._config,
+                    'cloud',
+                    'Would you like to download the CLOUD variant to install the distro using cloud-init?'
+                )
+
+                is_config_cloud_variant = self._config.my_getboolean('cloud')
+                print()
+
+            if self.get_lxc_images(is_cloud_variant=is_config_cloud_variant) != 0:
+                sys.exit(1)
+
+            print()
+            print('Choose from the DIST column.')
+            self._config.my_set('distro', input(f'{GREEN}Distro:{NORMAL} '))
+
+            print()
+            print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
+            self._config.my_set('release', input(f'{GREEN}Release:{NORMAL} '))
+
+        if not is_cli_gpu_passthrough_intel and not self._config.my_getboolean('gpu_passthrough_intel'):
+            _agree_with_default(
+                self._config,
+                'gpu_passthrough_intel',
+                'Passthrough the Intel GPU (if present)?'
+            )
+
+        if not is_cli_gpu_passthrough_nvidia and not self._config.my_getboolean('gpu_passthrough_nvidia'):
+            _agree_with_default(
+                self._config,
+                'gpu_passthrough_nvidia',
+                'Passthrough the NVIDIA GPU (if present)?'
+            )
+
+        if not self._config.my_getboolean('seccomp'):
+            prompt = 'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
+            self._config.my_set('seccomp', agree(prompt, 'n'))
+
+        dprint(
+            f"""
+            {YELLOW}{BOLD}WARNING: CHECK SYNTAX{NORMAL}
+    
+            You may pass additional flags to systemd-nspawn.
+            With incorrect flags the jail may not start.
+            It is possible to correct/add/remove flags post-install.
+            """
+        )
+
+        if agree('Show the man page for systemd-nspawn?', 'n'):
+            subprocess.run(['man', 'systemd-nspawn'])
+        else:
+            try:
+                base_os = platform.freedesktop_os_release().get('VERSION_CODENAME', config_release)
+            except AttributeError:
+                base_os = config_release
+
+            dprint(
+                f"""
+                You may read the systemd-nspawn manual online:
+                https://manpages.debian.org/{base_os}/systemd-container/systemd-nspawn.1.en.html
+                """
+            )
+
+        # Backslashes and colons need to be escaped in bind mount
+        # options. For example, to bind mount a file called:
+        #
+        # weird chars :?\"
+        #
+        # the corresponding command would be:
+        #
+        # --bind-ro='/mnt/data/weird chars \:?\\"'
+        dprint(
+            """
+            Would you like to add additional systemd-nspawn flags?
+              - If you have something to add, enter one or more flags separated by spaces
+              - If you have nothing to add, press ENTER to continue
+              - Additional flags will be appended to systemd_nspawn_user_args defined in a config template
+            
+            For example to mount directories inside the jail you may:
+            
+            Mount the TrueNAS location /mnt/pool/dataset to the /home directory of the jail with:
+            --bind='/mnt/pool/dataset:/home'
+            
+            Or the same, but readonly, with:
+            --bind-ro='/mnt/pool/dataset:/home'
+            
+            Or create macvlan interface with:
+            --network-macvlan=eno1 --resolv-conf=bind-host
+            """
+        )
+
+        additional_user_args = shlex.split(input(f'{GREEN}Additional Flags:{NORMAL} ') or '')
+
+        if additional_user_args:
+            print(f'Appending additional systemd-nspawn flags from user input to config template.')
+
+            additional_user_args = '\n'.join(additional_user_args)
+
+            systemd_nspawn_user_args = self._config.my_get('systemd_nspawn_user_args')
+            systemd_nspawn_user_args = systemd_nspawn_user_args + '\n' + additional_user_args
+
+            self._config.my_set('systemd_nspawn_user_args', systemd_nspawn_user_args)
+
+        dprint(
+            f"""
+            The `{SCRIPT_NAME} startup` command can automatically start a 
+            selection of jails. This comes in handy when you want to 
+            automatically start multiple jails after booting TrueNAS CE 
+            (e.g. from a Post Init Script).
+            """
+        )
+
+        if not is_cli_startup and not self._config.my_getboolean('startup'):
+            prompt = f'Do you want to start this jail with the following startup command?: {SCRIPT_NAME} startup?'
+            self._config.my_set('startup', agree(prompt, 'n'))
+            print()
+
+        if not is_start_now:
+            prompt = 'Do you want to start this jail IMMEDIATELY after creating the jail?'
+            is_start_now = agree(prompt, 'y')
+            print()
+
+        return is_start_now
+
+
     def _get_create_data(self, create_options):
         """
         Returns the data needed to create the jail. The data will be
@@ -777,41 +1303,95 @@ class Jail:
         3. CLI flags (--seccomp, --startup, etc.)
         4. Interactive inputs (when jail_name is omitted)
         """
-        config = KeyValueParser()
-        config.read_default_string(DEFAULT_CONFIG)
+        def _ask_jail_name(name):
+            while True:
+                print()
+                name = self._input_with_default('Enter jail name: ', name).strip()
+
+                if not (self._is_valid_name_or_hostname(name)  and self._is_name_available(name)):
+                    continue
+
+                return name
+
+
+        self._init_config()
 
         config_path = create_options.get('config')
 
         is_interactive = not self._name
-        self._name = ask_jail_name(self._name) if is_interactive else self._name
+        self._name = _ask_jail_name(self._name) if is_interactive else self._name
 
         if not (isinstance(self._name, str)
-            and is_valid_jail_name_or_hostname(self._name)
-            and is_jail_name_available(self._name)
+            and self._is_valid_name_or_hostname(self._name)
+            and self._is_name_available(self._name)
         ):
             return None, None
 
-        init_config_from_template(config, config_path, is_interactive)
-        is_start_now = init_config_from_cli(config, create_options)
-        is_start_now = init_config_from_user_input(
-            config,
+        self._init_config_from_template(config_path, is_interactive)
+        is_start_now = self._init_config_from_cli(create_options)
+        is_start_now = self._init_config_from_user_input(
             create_options,
-            self._name,
             is_interactive,
             is_start_now
         )
 
-        return config, is_start_now
+        return is_start_now
+
+
+    def _get_zfs_base_path(self):
+        """
+        Get ZFS dataset path for Jailmaker directory.
+        """
+        zfs_base_path = self._get_zfs_dataset(SCRIPT_DIR_PATH)
+
+        if not zfs_base_path:
+            fail('Failed to get dataset path for Jailmaker directory.')
+
+        return Path(zfs_base_path)
+
+
+    def _create_zfs_dataset(self, absolute_path):
+        """
+        Create a ZFS dataset inside the Jailmaker directory at the
+        provided absolute path.
+
+        Examples:
+        - /mnt/mypool/jailmaker/jails
+        - /mnt/mypool/jailmaker/jails/newjail
+        """
+        relative_path = self._get_relative_path_in_jailmaker_dir(absolute_path)
+        dataset_to_create = self._get_zfs_base_path() / relative_path
+
+        eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
+
+        # subprocess.CalledProcessError will be caught by create_jail()
+        subprocess.run(['zfs', 'create', dataset_to_create], check=True)
+
+
+    def _remove_zfs_dataset(self):
+        """
+        Remove a ZFS dataset inside the Jailmaker directory at the provided
+        absolute path.
+
+        Example: /mnt/mypool/jailmaker/jails/oldjail
+        """
+        relative_path = self._get_relative_path_in_jailmaker_dir(self._system_path)
+        dataset_to_remove = self._get_zfs_base_path() / relative_path
+
+        eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
+
+        # subprocess.CalledProcessError will be caught by create_jail()
+        subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
 
 
     def _cleanup(self):
         """
         Clean up Jail.
         """
-        if get_zfs_dataset(self._system_path):
+        if self._get_zfs_dataset(self._system_path):
             eprint(f'Cleaning up: {self._system_path}.')
 
-            remove_zfs_dataset(self._system_path)
+            self._remove_zfs_dataset()
             print()
             return
 
@@ -838,6 +1418,63 @@ class Jail:
             eprint(f'Cleaning up: {self._system_path}.')
             shutil.rmtree(self._system_path, onerror=_onerror)
             print()
+
+
+    def _set_hostname(self, hostname, is_cloud_variant):
+        """
+        Updates the internal hostname with a custom value, then prepend the
+        internal hostname to the top of the hosts file to preserve the
+        hostname named after the jail.
+        """
+        # Configure the hostname using cloud-init?
+        if is_cloud_variant:
+            meta_data_file = self._rootfs_path / 'var/lib/cloud/seed/nocloud/meta-data'
+            meta_data_file.parent.mkdir(parents=True, exist_ok=True)
+
+            meta_data = cleandoc(
+                f"""
+                instance-id: {self._name}
+                local-hostname: {hostname}
+                """
+            )
+
+            print(meta_data, file=meta_data_file.open('w'))
+            return
+
+        if hostname == self._name:
+            # Nothing to do
+            return
+
+        hostname_file = self._rootfs_path / 'etc/hostname'
+        current_hostname = hostname_file.read_text().strip()
+
+        if hostname == current_hostname:
+            # Nothing to do
+            return
+
+        print(hostname, file=hostname_file.open('w'))
+
+        hosts_file = self._rootfs_path / 'etc/hosts'
+
+        if not hosts_file.exists():
+            return
+
+        hosts = hosts_file.read_text()
+        new_entry = f'127.0.1.1\t{hostname} '
+
+        # When creating a new jail, there won't be space after the hostname;
+        # the space gets added to the end just in case someone were to
+        # rename the hostname to something else contain a substring of the
+        # original (i.e. "my-jail-test" to "my-jail")
+        if self._name in hosts:
+            hosts = hosts.replace(self._name, f'{hostname} ')
+        elif current_hostname in hosts:
+            old_entry = f'127.0.1.1\t{current_hostname} '
+            hosts = hosts.replace(old_entry, new_entry)
+        else:
+            hosts = f'{new_entry}\n{hosts}'
+
+        print(hosts.strip(), file=hosts_file.open('w'))
 
 
     def create(self, **create_options):
@@ -869,23 +1506,23 @@ class Jail:
             )
 
         self._name = create_options.get('jail_name')
-        config, is_start_now = self._get_create_data(create_options)
+        is_start_now = self._get_create_data(create_options)
 
         if self._name is None:
             return 1
 
         self._set_system_path()
-        hostname = config.my_get('hostname')
-        is_cloud_variant = config.my_getboolean('cloud')
-        distro = config.my_get('distro')
-        release = config.my_get('release')
+        hostname = self._config.my_get('hostname')
+        is_cloud_variant = self._config.my_getboolean('cloud')
+        distro = self._config.my_get('distro')
+        release = self._config.my_get('release')
 
         # Clean up in except, but only when the self._system_path is
         # finalized; otherwise the wrong directory may be affected
         try:
             # Create the dir or dataset where to store the jails
             if not JAILS_DIR_PATH.exists():
-                if get_zfs_dataset(SCRIPT_DIR_PATH):
+                if self._get_zfs_dataset(SCRIPT_DIR_PATH):
                     # Creating "jails" dataset if "jailmaker" is a ZFS
                     # dataset
                     self._create_zfs_dataset(JAILS_DIR_PATH)
@@ -895,24 +1532,24 @@ class Jail:
                 JAILS_DIR_PATH.chmod(0o755)
 
             # Creating a dataset for the jail if the jails dir is a dataset
-            if get_zfs_dataset(JAILS_DIR_PATH):
+            if self._get_zfs_dataset(JAILS_DIR_PATH):
                 self._create_zfs_dataset(self._system_path)
 
             jail_config_path = get_jail_config_path(self._name)
-            jail_rootfs_path = get_jail_rootfs_path(self._name)
+            self._set_rootfs_path()
 
             # Create directory for rootfs
-            jail_rootfs_path.mkdir(parents=True, exist_ok=True)
+            self._rootfs_path.mkdir(parents=True, exist_ok=True)
 
             # LXC download script needs to write to this file during
             # installation; however, it will be removed later because it
             # isn't needed
             jail_config_path.open('a').close()
 
-            code = run_lxc_download_script(
+            code = self.get_lxc_images(
                 self._name,
                 self._system_path,
-                jail_rootfs_path,
+                self._rootfs_path,
                 distro,
                 release,
                 is_cloud_variant
@@ -954,10 +1591,10 @@ class Jail:
 
             # Use chroot to correctly resolve absolute /sbin/init
             # symlink
-            with Chroot(jail_rootfs_path):
+            with Chroot(self._rootfs_path):
                 system_name = Path('/sbin/init').resolve().name
 
-            os_id = get_jail_os_info(self._name).get('ID')
+            os_id = self._get_jail_os_info(self._name).get('ID')
 
             if system_name != 'systemd' and os_id and os_id != 'nixos':
                 dprint(
@@ -981,29 +1618,29 @@ class Jail:
 
                 print('Autostart has been disabled.')
                 print('You need to start this jail manually.')
-                config.my_set('startup', 0)
+                self._config.my_set('startup', 0)
                 is_start_now = False
 
             # Remove config files created by systemd
-            (jail_rootfs_path / 'etc/machine-id').unlink(missing_ok=True)
-            (jail_rootfs_path / 'etc/resolv.conf').unlink(missing_ok=True)
+            (self._rootfs_path / 'etc/machine-id').unlink(missing_ok=True)
+            (self._rootfs_path / 'etc/resolv.conf').unlink(missing_ok=True)
 
             # Enable cloud-init
             if is_cloud_variant:
-                (jail_rootfs_path / 'etc/cloud/cloud-init.disabled').unlink(missing_ok=True)
+                (self._rootfs_path / 'etc/cloud/cloud-init.disabled').unlink(missing_ok=True)
 
-                cloud_init = config.my_get('cloud_init') or None
+                cloud_init = self._config.my_get('cloud_init') or None
 
                 if isinstance(cloud_init, str):
                     if not cloud_init.startswith('#cloud-config'):
                         cloud_init = f'#cloud-config\n\n{cloud_init}'
 
-                    user_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/user-data'
+                    user_data_file = self._rootfs_path / 'var/lib/cloud/seed/nocloud/user-data'
                     user_data_file.parent.mkdir(parents=True, exist_ok=True)
                     print(f'Creating user-data file for cloud-init: {user_data_file}.')
                     print(cloud_init, file=user_data_file.open('w'))
 
-                    manage_hosts_file = jail_rootfs_path / 'etc/cloud/cloud.cfg.d/01_manage_hosts.cfg'
+                    manage_hosts_file = self._rootfs_path / 'etc/cloud/cloud.cfg.d/01_manage_hosts.cfg'
                     print(f'Creating cloud-init config file for manage_etc_hosts: {manage_hosts_file}.')
                     print('manage_etc_hosts: true', file=manage_hosts_file.open('w'))
 
@@ -1012,16 +1649,16 @@ class Jail:
             #
             # <https://github.com/systemd/systemd/issues/852>
             terminal_devices = '\n'.join([f'pts/{i}' for i in range(0, 11)])
-            print(terminal_devices, file=(jail_rootfs_path / 'etc/securetty').open('w'))
+            print(terminal_devices, file=(self._rootfs_path / 'etc/securetty').open('w'))
 
             # Modify default network settings with a bridged network
             # setup, but only when not using cloud-init and when
             # network_dir_path exists.
-            network_dir_path = jail_rootfs_path / 'etc/systemd/network'
+            network_dir_path = self._rootfs_path / 'etc/systemd/network'
 
             if not is_cloud_variant and network_dir_path.is_dir():
-                user_args = config.my_get('systemd_nspawn_user_args', '')
-                host0_network_file = jail_rootfs_path / 'lib/systemd/network/80-container-host0.network'
+                user_args = self._config.my_get('systemd_nspawn_user_args', '')
+                host0_network_file = self._rootfs_path / 'lib/systemd/network/80-container-host0.network'
 
                 # Check if default host0 network file exists
                 if '--network-bridge' in user_args and host0_network_file.is_file():
@@ -1091,16 +1728,16 @@ class Jail:
                 #
                 # <https://www.freedesktop.org/software/systemd/man/latest/systemd.preset.html>
                 # <https://github.com/lxc/lxc-ci/blob/f632823ecd9b258ed42df40449ec54ed7ef8e77d/images/fedora.yaml#L312C5-L312C38>
-                preset_path = jail_rootfs_path / 'etc/systemd/system-preset'
+                preset_path = self._rootfs_path / 'etc/systemd/system-preset'
                 preset_path.mkdir(parents=True, exist_ok=True)
 
                 preset_file = preset_path / '00-jailmaker.preset'
                 print('enable systemd-networkd.service', file=preset_file.open('w'))
 
-            set_hostname(self._name, hostname, jail_rootfs_path, is_cloud_variant)
+            self._set_hostname(hostname, is_cloud_variant)
 
             with jail_config_path.open('w') as fp:
-                config.my_write(fp)
+                self._config.my_write(fp)
 
             jail_config_path.chmod(0o600)
         except BaseException as error:
@@ -1108,7 +1745,7 @@ class Jail:
             self._cleanup()
             raise error
 
-    # FIXME: Refactor
+# FIXME: Refactor
         return start_jail(self._name) if is_start_now else 0
 
 
@@ -1142,10 +1779,10 @@ class Jail:
         """
         Edit jail with given name.
         """
-        if not is_valid_jail_name_or_hostname(self._name):
+        if not self._is_valid_name_or_hostname(self._name):
             return 1
 
-        if is_jail_name_available(self._name, False):
+        if self._is_name_available(self._name, False):
             eprint(f'A jail with name {self._name} does not exist.')
             return 1
 
@@ -1161,7 +1798,7 @@ class Jail:
 
         new_config = jail_config_file.read_text()
 
-        if not (jail_is_running(self._name) and new_config != old_config):
+        if not (self._is_running() and new_config != old_config):
             return 0
 
         print()
@@ -1179,15 +1816,15 @@ class Jail:
         """
         Remove jail with given name.
         """
-        if not is_valid_jail_name_or_hostname(self._name):
+        if not self._is_valid_name_or_hostname(self._name):
             return 1
 
-        if is_jail_name_available(self._name, False):
+        if self._is_name_available(self._name, False):
             eprint(f'A jail with name {self._name} does not exist.')
             return 1
 
         self._set_system_path()
-        dataset = get_zfs_dataset(self._system_path)
+        dataset = self._get_zfs_dataset(self._system_path)
 
         if dataset:
             dprint(
@@ -1216,13 +1853,100 @@ class Jail:
         return 0
 
 
-    def start(self, systemd_run_extra_args, systemd_nspawn_extra_args):
+    def start(self):
         """
         Starts jail with given name.
         """
-        pre_start_hook = self._config.my_get('pre_start_hook')
-        post_start_hook = self._config.my_get('post_start_hook')
-        post_stop_hook = self._config.my_get('post_stop_hook')
+        if self._is_running():
+            eprint(f'Skipped starting jail {self._name}. It appears to be running already...')
+            return 0
+
+        self._set_system_path()
+        self._set_rootfs_path()
+        jail_config_path = get_jail_config_path(self._name)
+
+        config = self._parse_config_file(jail_config_path)
+
+        if not config:
+            eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
+            return 1
+
+        is_cloud_variant = config.my_getboolean('cloud')
+        hostname = config.my_get('hostname')
+        is_seccomp = config.my_getboolean('seccomp')
+        is_gpu_passthrough_intel = config.my_getboolean('gpu_passthrough_intel')
+        is_gpu_passthrough_nvidia = config.my_getboolean('gpu_passthrough_nvidia')
+
+        systemd_run_extra_args = [
+            f'--unit={SHORTNAME}-{self._name}',
+            f'--working-directory={self._system_path}',
+            f'--description=My nspawn jail {self._name} [created with Jailmaker]',
+        ]
+
+        systemd_nspawn_extra_args = [
+            f'--machine={self._name}',
+            f'--directory={JAIL_ROOTFS_NAME}',
+        ]
+
+        # The systemd-nspawn manual explicitly mentions:
+        # * Device nodes may not be created
+        # <https://www.freedesktop.org/software/systemd/man/systemd-nspawn.html>
+        #
+        # * This means docker images containing device nodes can't be pulled
+        # <https://github.com/moby/moby/issues/35245>
+        #
+        # * The solution is to use DevicePolicy=auto
+        # <https://github.com/kinvolk/kube-spawn/pull/328>
+        #
+        # * DevicePolicy=auto is the default for systemd-run and allows
+        # access to all devices as long as the --property=DeviceAllow= flag
+        # isn't added
+        # <https://manpages.debian.org/bookworm/systemd/systemd.resource-control.5.en.html>
+        #
+        # We can now successfully run:
+        # $ mknod /dev/port c 1 4
+        #
+        # Or pull docker images containing device nodes:
+        # $ docker pull oraclelinux@sha256:d49469769e4701925d5145c2676d5a10c38c213802cf13270ec3a12c9c84d643
+
+        self._set_hostname(hostname, is_cloud_variant)
+        passthrough_intel(is_gpu_passthrough_intel, systemd_nspawn_extra_args)
+        passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, self._name)
+
+        if is_seccomp is False:
+            # Disabling seccomp filtering by passing
+            # --setenv=SYSTEMD_SECCOMP=0 to systemd-run will improve
+            # performance at the expense of security; it allows syscalls
+            # which otherwise would be blocked or would have to be
+            # explicitly allowed by passing --system-call-filter to
+            # systemd-nspawn
+            # <https://github.com/systemd/systemd/issues/18370>
+            #
+            # However, an additional layer of seccomp filtering may be
+            # undesirable. For example when using docker to run containers
+            # inside the jail created with systemd-nspawn. Even though
+            # seccomp filtering is disabled for the systemd-nspawn jail
+            # itself, docker can still use seccomp filtering to restrict the
+            # actions available within its containers.
+            #
+            # Proof that seccomp can be used inside a jail started with
+            # --setenv=SYSTEMD_SECCOMP=0
+            #
+            # Run a command in a docker container which is blocked by the
+            # default docker seccomp profile:
+            #
+            # $ docker run --rm -it debian:jessie unshare --map-root-user --user sh -c whoami
+            # unshare: unshare failed: Operation not permitted
+            #
+            # Now run unconfined to show command runs successfully:
+            #
+            # $ docker run --rm -it --security-opt seccomp=unconfined debian:jessie unshare --map-root-user --user sh -c whoami
+            # root
+            systemd_run_extra_args += ['--setenv=SYSTEMD_SECCOMP=0']
+
+        pre_start_hook = config.my_get('pre_start_hook')
+        post_start_hook = config.my_get('post_start_hook')
+        post_stop_hook = config.my_get('post_stop_hook')
 
         # Add hooks to execute commands on the host before/after
         # starting and after stopping a jail
@@ -1237,8 +1961,8 @@ class Jail:
         # a config template), which is determined by the existence of
         # the Machine ID
         if not (self._rootfs_path / 'etc/machine-id').exists():
-            is_cloud_init = bool(self._config.my_get('cloud_init', False))
-            initial_setup = self._config.my_get('initial_setup', '')
+            is_cloud_init = bool(config.my_get('cloud_init', False))
+            initial_setup = config.my_get('initial_setup', '')
 
         if is_cloud_init or initial_setup:
             # Wait for the Jail's init system to be ready before
@@ -1248,13 +1972,13 @@ class Jail:
 
         start_command = [
             'systemd-run',
-            *shlex.split(self._config.my_get('systemd_run_default_args')),
+            *shlex.split(config.my_get('systemd_run_default_args')),
             *systemd_run_extra_args,
             '--',
             'systemd-nspawn',
-            *shlex.split(self._config.my_get('systemd_nspawn_default_args')),
+            *shlex.split(config.my_get('systemd_nspawn_default_args')),
             *systemd_nspawn_extra_args,
-            *shlex.split(self._config.my_get('systemd_nspawn_user_args')),
+            *shlex.split(config.my_get('systemd_nspawn_user_args')),
         ]
 
         dprint(
@@ -1268,7 +1992,7 @@ class Jail:
         if is_cloud_init or initial_setup:
             print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
 
-            if '--network-bridge' in self._config.my_get('systemd_nspawn_user_args', ''):
+            if '--network-bridge' in config.my_get('systemd_nspawn_user_args', ''):
                 print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
                 print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
 
@@ -1278,6 +2002,7 @@ class Jail:
         # cloud-init is used so that the output from cloud-init could
         # appear on STDOUT. If cloud-init isn't used, the thread for
         # _tail_cloud_init_log() will be deferred.
+        self._init_kill_event()
         log_thread = Thread(target=self._tail_cloud_init_log, args=(is_cloud_init,))
         start_thread = Thread(target=self._start_jail, args=(start_command,))
 
@@ -1301,9 +2026,9 @@ class Jail:
         """
         is_fail = False
 
-        for jail_name in self._get_all_jail_names():
+        for jail_name in self._get_all_names():
 # FIXME: Refactor
-            config = parse_config_file(get_jail_config_path(jail_name))
+            config = self._parse_config_file(get_jail_config_path(jail_name))
 
 # FIXME: Refactor
             if config and config.my_getboolean('startup') and start_jail(jail_name) != 0:
@@ -1317,7 +2042,7 @@ class Jail:
         Stop jail with given name and wait until stopped.
         """
 # FIXME: Refactor
-        if not jail_is_running(self._name):
+        if not self._is_running():
             return 0
 
         try:
@@ -1329,7 +2054,7 @@ class Jail:
         print(f'Wait for {self._name} to stop', end='', flush=True)
 
     # FIXME: Refactor
-        while jail_is_running(self._name):
+        while self._is_running():
             time.sleep(1)
             print('.', end='', flush=True)
 
@@ -1356,10 +2081,31 @@ class Jail:
         """
         List all available and running jails.
         """
+        def _print_table(header, list_of_objects, empty_value):
+            # Find max width for each column
+            widths = defaultdict(int)
+
+            for obj in list_of_objects:
+                for hdr in header:
+                    value = obj.get(hdr)
+
+                    if value is None:
+                        obj[hdr] = value = empty_value
+
+                    widths[hdr] = max(widths[hdr], len(str(value)), len(str(hdr)))
+
+            # Print header
+            print(UNDERLINE + ' '.join(hdr.upper().ljust(widths[hdr]) for hdr in header) + NORMAL)
+
+            # Print rows
+            for obj in list_of_objects:
+                print(' '.join(str(obj.get(hdr)).ljust(widths[hdr]) for hdr in header))
+
+
         jails = {}
         empty_value_indicator = '-'
 
-        jail_names = self._get_all_jail_names()
+        jail_names = self._get_all_names()
 
         if not jail_names:
             print('No jails.')
@@ -1387,8 +2133,7 @@ class Jail:
             jails[jail_name] = {'name': jail_name, 'running': False}
             jail = jails[jail_name]
 
-# FIXME: Refactor
-            config = parse_config_file(get_jail_config_path(jail_name))
+            config = self._parse_config_file(get_jail_config_path(jail_name))
 
             if config:
                 jail['startup'] = config.my_getboolean('startup')
@@ -1397,8 +2142,7 @@ class Jail:
 
             if jail_name not in running_machines:
                 # Manually parse os-release
-# FIXME: Refactor
-                os_info = get_jail_os_info(jail_name)
+                os_info = self._get_jail_os_info(jail_name)
 
                 jail['os'] = os_info.get('ID')
                 jail['version'] = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
@@ -1421,8 +2165,7 @@ class Jail:
             addresses = addresses.split('\n')
             jail['addresses'] = addresses[0] + ('...' if len(addresses) > 1 else '')
 
-# FIXME: Refactor
-        print_table(
+        _print_table(
             [
                 'name',
                 'running',
@@ -1434,7 +2177,7 @@ class Jail:
                 'addresses',
             ],
             sorted(jails.values(), key=lambda x: x['name']),
-            empty_value_indicator,
+            empty_value_indicator
         )
 
         return 0
@@ -1481,6 +2224,7 @@ class Jail:
         return systemd_run.returncode if is_return_code else systemd_run
 
 
+# FIXME: Create a Message class and move this there
 def eprint(*args, **kwargs):
     """
     Print to stderr.
@@ -1488,6 +2232,7 @@ def eprint(*args, **kwargs):
     print(*args, file=sys.stderr, **kwargs)
 
 
+# FIXME: Create a Message class and move this there
 def dprint(message, is_error=False):
     message = dedent(message)
 
@@ -1498,6 +2243,7 @@ def dprint(message, is_error=False):
     print(message)
 
 
+# FIXME: Create a Message class and move this there
 def fail(*args, **kwargs):
     """
     Print to stderr and exit.
@@ -1506,6 +2252,7 @@ def fail(*args, **kwargs):
     sys.exit(1)
 
 
+# FIXME: Create a Intel class and move this there
 def intel_fail(error_msg):
     """
     Print custom Intel error to stderr and exit.
@@ -1515,6 +2262,7 @@ def intel_fail(error_msg):
     fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
 
 
+# FIXME: Create a NVIDIA class and move this there
 def nvidia_fail(error_msg):
     """
     Print custom NVIDIA error to stderr and exit.
@@ -1524,14 +2272,15 @@ def nvidia_fail(error_msg):
     fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
 
 
+# FIXME: Create System class and move this there
 def get_jail_path(jail_name):
     return JAILS_DIR_PATH / jail_name
 
-
+# FIXME: Create System class and move this there
 def get_jail_config_path(jail_name):
     return get_jail_path(jail_name) / JAIL_CONFIG_NAME
 
-
+# FIXME: Create System class and move this there
 def get_jail_rootfs_path(jail_name):
     return get_jail_path(jail_name) /  JAIL_ROOTFS_NAME
 
@@ -1702,6 +2451,7 @@ def is_nvidia_proprietary_driver_required():
     return compute_capability and float(compute_capability) < 7.5
 
 
+# FIXME: Create System class and move this there
 def get_truenas_version():
     """
     Returns the TrueNAS SemVer version that's currently installed.
@@ -1774,6 +2524,7 @@ def download_nvidia_proprietary_driver():
     return driver_file
 
 
+# FIXME: Create System class and move this there
 def toggle_nvidia_drivers_setting(is_enable):
     """
     Enables/disables the "Install NVIDIA Drivers" configuration setting.
@@ -1796,6 +2547,7 @@ def toggle_nvidia_drivers_setting(is_enable):
     time.sleep(1)
 
 
+# FIXME: Create System class and move this there
 def toggle_system_resources_dataset(is_editable):
     """
     Toggles the TrueNAS Unix System Resources (/usr) dataset to be
@@ -2143,186 +2895,11 @@ def shell_jail(args):
     return Jail().shell(args)
 
 
-def parse_config_file(jail_config_path):
-    config = KeyValueParser()
-
-    # Read default config to fall back to default values for keys not
-    # found in the jail_config_path file
-    config.read_default_string(DEFAULT_CONFIG)
-
-    try:
-        with jail_config_path.open('r') as fp:
-            config.my_read_file(fp)
-    except FileNotFoundError:
-        eprint(f'Unable to find config file: {jail_config_path}')
-        return None
-
-    return config
-
-
-def systemd_escape_path(path):
-    """
-    Escape path containing spaces, while properly handling backslashes in filenames.
-
-    <https://manpages.debian.org/bookworm/systemd/systemd.syntax.7.en.html#QUOTING>
-    <https://manpages.debian.org/bookworm/systemd/systemd.service.5.en.html#COMMAND_LINES>
-    """
-    path = map(lambda char: r'\s' if char == ' ' else '\\\\' if char == '\\' else char, str(path))
-
-    return ''.join(path)
-
-
-def set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant):
-    """
-    Updates the internal hostname with a custom value, then prepend the
-    internal hostname to the top of the hosts file to preserve the
-    hostname named after the jail.
-    """
-    # Configure the hostname using cloud-init?
-    if is_cloud_variant:
-        meta_data_file = jail_rootfs_path / 'var/lib/cloud/seed/nocloud/meta-data'
-        meta_data_file.parent.mkdir(parents=True, exist_ok=True)
-
-        meta_data = cleandoc(
-            f"""
-            instance-id: {jail_name}
-            local-hostname: {hostname}
-            """
-        )
-
-        print(meta_data, file=meta_data_file.open('w'))
-        return
-
-    if hostname == jail_name:
-        # Nothing to do
-        return
-
-    hostname_file = jail_rootfs_path / 'etc/hostname'
-    current_hostname = hostname_file.read_text().strip()
-
-    if hostname == current_hostname:
-        # Nothing to do
-        return
-
-    print(hostname, file=hostname_file.open('w'))
-
-    hosts_file = jail_rootfs_path / 'etc/hosts'
-
-    if not hosts_file.exists():
-        return
-
-    hosts = hosts_file.read_text()
-    new_entry = f'127.0.1.1\t{hostname} '
-
-    # When creating a new jail, there won't be space after the hostname;
-    # the space gets added to the end just in case someone were to
-    # rename the hostname to something else contain a substring of the
-    # original (i.e. "my-jail-test" to "my-jail")
-    if jail_name in hosts:
-        hosts = hosts.replace(jail_name, f'{hostname} ')
-    elif current_hostname in hosts:
-        old_entry = f'127.0.1.1\t{current_hostname} '
-        hosts = hosts.replace(old_entry, new_entry)
-    else:
-        hosts = f'{new_entry}\n{hosts}'
-
-    print(hosts.strip(), file=hosts_file.open('w'))
-
-
 def start_jail(jail_name):
     """
     Starts jail with given name.
     """
-    if jail_is_running(jail_name):
-        eprint(f'Skipped starting jail {jail_name}. It appears to be running already...')
-        return 0
-
-    jail_path = get_jail_path(jail_name)
-    jail_config_path = get_jail_config_path(jail_name)
-    jail_rootfs_path = get_jail_rootfs_path(jail_name)
-
-    config = parse_config_file(jail_config_path)
-
-    if not config:
-        eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
-        return 1
-
-    is_cloud_variant = config.my_getboolean('cloud')
-    hostname = config.my_get('hostname')
-    is_seccomp = config.my_getboolean('seccomp')
-    is_gpu_passthrough_intel = config.my_getboolean('gpu_passthrough_intel')
-    is_gpu_passthrough_nvidia = config.my_getboolean('gpu_passthrough_nvidia')
-
-    systemd_run_extra_args = [
-        f'--unit={SHORTNAME}-{jail_name}',
-        f'--working-directory={jail_path}',
-        f'--description=My nspawn jail {jail_name} [created with Jailmaker]',
-    ]
-
-    systemd_nspawn_extra_args = [
-        f'--machine={jail_name}',
-        f'--directory={JAIL_ROOTFS_NAME}',
-    ]
-
-    # The systemd-nspawn manual explicitly mentions:
-    # * Device nodes may not be created
-    # <https://www.freedesktop.org/software/systemd/man/systemd-nspawn.html>
-    #
-    # * This means docker images containing device nodes can't be pulled
-    # <https://github.com/moby/moby/issues/35245>
-    #
-    # * The solution is to use DevicePolicy=auto
-    # <https://github.com/kinvolk/kube-spawn/pull/328>
-    #
-    # * DevicePolicy=auto is the default for systemd-run and allows
-    # access to all devices as long as the --property=DeviceAllow= flag
-    # isn't added
-    # <https://manpages.debian.org/bookworm/systemd/systemd.resource-control.5.en.html>
-    #
-    # We can now successfully run:
-    # $ mknod /dev/port c 1 4
-    #
-    # Or pull docker images containing device nodes:
-    # $ docker pull oraclelinux@sha256:d49469769e4701925d5145c2676d5a10c38c213802cf13270ec3a12c9c84d643
-
-    set_hostname(jail_name, hostname, jail_rootfs_path, is_cloud_variant)
-    passthrough_intel(is_gpu_passthrough_intel, systemd_nspawn_extra_args)
-    passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, jail_name)
-
-    if is_seccomp is False:
-        # Disabling seccomp filtering by passing
-        # --setenv=SYSTEMD_SECCOMP=0 to systemd-run will improve
-        # performance at the expense of security; it allows syscalls
-        # which otherwise would be blocked or would have to be
-        # explicitly allowed by passing --system-call-filter to
-        # systemd-nspawn
-        # <https://github.com/systemd/systemd/issues/18370>
-        #
-        # However, an additional layer of seccomp filtering may be
-        # undesirable. For example when using docker to run containers
-        # inside the jail created with systemd-nspawn. Even though
-        # seccomp filtering is disabled for the systemd-nspawn jail
-        # itself, docker can still use seccomp filtering to restrict the
-        # actions available within its containers.
-        #
-        # Proof that seccomp can be used inside a jail started with
-        # --setenv=SYSTEMD_SECCOMP=0
-        #
-        # Run a command in a docker container which is blocked by the
-        # default docker seccomp profile:
-        #
-        # $ docker run --rm -it debian:jessie unshare --map-root-user --user sh -c whoami
-        # unshare: unshare failed: Operation not permitted
-        #
-        # Now run unconfined to show command runs successfully:
-        #
-        # $ docker run --rm -it --security-opt seccomp=unconfined debian:jessie unshare --map-root-user --user sh -c whoami
-        # root
-        systemd_run_extra_args += ['--setenv=SYSTEMD_SECCOMP=0']
-
-    jail = Jail(jail_name, jail_path, jail_rootfs_path, config)
-
-    return jail.start(systemd_run_extra_args, systemd_nspawn_extra_args)
+    return Jail(jail_name).start()
 
 
 def restart_jail(jail_name):
@@ -2332,18 +2909,7 @@ def restart_jail(jail_name):
     return Jail(jail_name).restart()
 
 
-def input_with_default(prompt, default):
-    """
-    Ask user for input with a default value already provided.
-    """
-    readline.set_startup_hook(lambda: readline.insert_text(default))
-
-    try:
-        return input(f'{GREEN}{prompt}{NORMAL}')
-    finally:
-        readline.set_startup_hook()
-
-
+# FIXME: Create System class and move this there
 def validate_sha256(file_path, digest):
     """
     Validates if a file matches a sha256 digest.
@@ -2359,92 +2925,14 @@ def validate_sha256(file_path, digest):
     return file_hash == digest
 
 
-def run_lxc_download_script(
-    jail_name=None,
-    jail_path=None,
-    jail_rootfs_path=None,
-    distro=None,
-    release=None,
-    is_cloud_variant=False
-):
-    """
-    Fetches the Jip-Hop LXC download script and executes it to return a
-    list available images to create jails from.
-    """
-    arch = 'amd64'
-    lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
-    lxc_cache = lxc_dir / 'cache'
-    lxc_download_script = lxc_dir / 'lxc-download.sh'
-    env_vars = {'LXC_CACHE_PATH': str(lxc_cache)}
-
-    # Create the LXC directories when needed
-    lxc_dir.mkdir(parents=True, exist_ok=True)
-    lxc_dir.chmod(0o755)
-
-    lxc_cache.mkdir(parents=True, exist_ok=True)
-    lxc_cache.chmod(0o755)
-
-    try:
-        if lxc_download_script.stat().st_uid != 0:
-            lxc_download_script.unlink()
-    except FileNotFoundError:
-        pass
-
-    # Get the LXC download script if not present locally (or when the
-    # hash doesn't match)
-    if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
-        urllib.request.urlretrieve(DOWNLOAD_SCRIPT_URL, lxc_download_script)
-
-        if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
-            eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
-            return 1
-
-    lxc_download_script.chmod(0o700)
-
-    lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
-
-    if None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
-        # List images
-        lxc_download = [lxc_download_script, '--list', f'--arch={arch}'] + lxc_cloud_variant
-        lxc_list = subprocess.Popen(lxc_download, stdout=subprocess.PIPE, env=env_vars)
-
-        for line in iter(lxc_list.stdout.readline, b''):
-            line = line.decode().strip()
-
-            # Filter out the known incompatible distros
-            exclude = r'^(alpine|amazonlinux|busybox|devuan|funtoo|openwrt|plamo|voidlinux)\s'
-
-            if not re.match(exclude, line):
-                print(line)
-
-        return lxc_list.wait()
-
-    try:
-        lxc_download = [
-            lxc_download_script,
-            f'--name={jail_name}',
-            f'--path={jail_path}',
-            f'--rootfs={jail_rootfs_path}',
-            f'--arch={arch}',
-            f'--dist={distro}',
-            f'--release={release}',
-        ]
-
-        subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
-    except subprocess.CalledProcessError as e:
-        eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
-        return e.returncode
-
-    return 0
-
-
 def list_images(cloud):
     """
     Returns the list of available LXC images to use to create a Jail.
     """
-    return Jail().get_lxc_images(cloud)
+    return Jail().get_lxc_images(is_cloud_variant=cloud)
 
 
+# FIXME: Create a Message class and move this there
 def agree(question, default=None):
     """
     Ask user a yes/no question.
@@ -2461,138 +2949,7 @@ def agree(question, default=None):
         eprint('Invalid input. Please type "y" for yes or "n" for no and press enter.')
 
 
-
-
-
-def get_relative_path_in_jailmaker_dir(absolute_path):
-    return absolute_path.relative_to(SCRIPT_DIR_PATH)
-
-
-def get_zfs_dataset(path):
-    """
-    Get ZFS dataset path.
-    """
-    def clean_field(field):
-        # Restore spaces that were encoded
-        #
-        # <https://github.com/openzfs/zfs/issues/11182>
-        return field.replace('\\040', ' ')
-
-    path = str(path.resolve())
-    mounts = Path('/proc/mounts')
-
-    with mounts.open('r') as f:
-        for line in f:
-            fields = line.split()
-            relative_path = fields[0]
-            absolute_path = fields[1]
-            fs_type = fields[2]
-
-            if 'zfs' == fs_type and path == clean_field(absolute_path):
-                return clean_field(relative_path)
-
-    return ''
-
-
-def get_zfs_base_path():
-    """
-    Get ZFS dataset path for Jailmaker directory.
-    """
-    zfs_base_path = get_zfs_dataset(SCRIPT_DIR_PATH)
-
-    if not zfs_base_path:
-        fail('Failed to get dataset path for Jailmaker directory.')
-
-    return Path(zfs_base_path)
-
-
-def remove_zfs_dataset(absolute_path):
-    """
-    Remove a ZFS dataset inside the Jailmaker directory at the provided
-    absolute path.
-
-    Example: /mnt/mypool/jailmaker/jails/oldjail
-    """
-    relative_path = get_relative_path_in_jailmaker_dir(absolute_path)
-    dataset_to_remove = get_zfs_base_path() / relative_path
-
-    eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
-
-    # subprocess.CalledProcessError will be caught by create_jail()
-    subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
-
-
-def is_valid_jail_name_or_hostname(name):
-    """
-    Confirms that the jail name or hostname matches the required format.
-    """
-    if (isinstance(name, str)
-        and re.match(r'^[.a-zA-Z0-9-]{1,64}$', name)
-        and not name.startswith('.')
-        and '..' not in name
-    ):
-        return True
-
-    dprint(
-        f"""
-        {YELLOW}{BOLD}WARNING: INVALID NAME{NORMAL}
-
-        A valid name consists of:
-        - allowed characters (alphanumeric, dash, dot)
-        - no leading or trailing dots
-        - no sequences of multiple dots
-        - max 64 characters
-        """,
-        True
-    )
-
-    return False
-
-
-def is_jail_name_available(name, warn=True):
-    """
-    Confirms if a jail name is available for use.
-    """
-    if not get_jail_path(name).exists():
-        return True
-
-    if warn:
-        print()
-        eprint(f'{RED}A jail with this name, "{name}", already exists.{NORMAL}')
-
-    return False
-
-
-def ask_jail_name(name=''):
-    while True:
-        print()
-        name = input_with_default('Enter jail name: ', name).strip()
-
-        if not (is_valid_jail_name_or_hostname(name) and is_jail_name_available(name)):
-            continue
-
-        return name
-
-
-def ask_custom_hostname(hostname=None):
-    while True:
-        prompt = 'Enter hostname for jail (press ENTER or leave blank to use jail name): '
-        hostname = input_with_default(prompt, hostname).strip()
-
-        if not hostname:
-            return ''
-
-        if not is_valid_jail_name_or_hostname(hostname):
-            continue
-
-        return hostname
-
-
-def agree_with_default(config, key, question):
-    default_answer = 'y' if config.my_getboolean(key) else 'n'
-    config.my_set(key, agree(question, default_answer))
-
-
+# FIXME: Create System class and move this there
 def get_text_editor():
     def get_from_environ(key):
         if editor := os.environ.get(key):
@@ -2606,318 +2963,8 @@ def get_text_editor():
     )
 
 
-def init_config_from_template(config, config_path, is_interactive):
-    """
-    Reads the config options from either STDIN, from a config template
-    stored in a file, or from an interactive session with a text editor.
-    The options read will replace the default options.
-    """
-    if config_path:
-        # Read and initialize from STDIN
-        if config_path == '-':
-            print('Reading options from config template entered via STDIN.')
-            print(f'{GREEN}Enter the config options on a new line, then press CTRL+D when done.{NORMAL}')
-
-            config.my_read_string(sys.stdin.read())
-
-            print('Options read from STDIN successful.')
-            return
-
-        # Read and initialize from file
-        print(f'Reading options from config template: {config_path}.')
-
-        if not config.my_read(config_path):
-            fail(f'Failed to read config template {config_path}. Exiting!')
-
-        print('Options read from file successful.')
-        return
-
-    if not (is_interactive and agree('Do you wish to create a jail from a config template?', 'n')):
-        print('No config template to read from... continuing...')
-        return
-
-    # Read and initialize from interactive text editor
-    print('Reading options from config template entered via interactive text editor.')
-
-    dprint(
-        """
-        A text editor will open so you can provide the config template.
-
-        1. Please copy your config
-        2. Paste it into the text editor
-        3. Save and close the text editor
-        """
-    )
-
-    input(f'{GREEN}Press Enter to open the text editor.{NORMAL}')
-
-    with tempfile.NamedTemporaryFile(mode='w+t') as fp:
-        subprocess.call([get_text_editor(), fp.name])
-
-        fp.seek(0)
-        config.my_read_file(fp)
-
-        print('Options read from text editor successful.')
-
-
-def init_config_from_cli(config, create_options):
-    """
-    Reads the config options from the CLI arguments. The values read
-    will replace the default options.
-    """
-    is_user_override = False
-    is_start_now = create_options.pop('start')
-    is_cli_cloud_variant = create_options.get('cloud') is not None
-    is_cli_distro = create_options.get('distro') is not None
-    is_cli_release = create_options.get('release') is not None
-
-    if is_cli_distro and not is_cli_release:
-        fail('You must specify the --release when using --distro.')
-    if is_cli_release and not is_cli_distro:
-        fail('You must specify the --distro when using --release.')
-    if is_cli_cloud_variant and not (is_cli_release and is_cli_release):
-        fail('You must specify the --distro and --release when using --cloud.')
-
-    options = [
-        'distro',
-        'gpu_passthrough_intel',
-        'gpu_passthrough_nvidia',
-        'hostname',
-        'release',
-        'seccomp',
-        'startup',
-    ]
-
-    for option in options:
-        value = create_options.get(option)
-
-        # String, non-empty list of args or int
-        if value is not None and (isinstance(value, int) or len(value)):
-            print(f'Overriding {option} config value with {value}.')
-
-            config.my_set(option, value)
-            is_user_override = True
-
-    if is_cli_cloud_variant:
-        config.my_set('cloud', create_options.get('cloud'))
-        is_user_override = True
-
-    cli_systemd_nspawn_user_args = create_options.get('systemd_nspawn_user_args')
-
-    if cli_systemd_nspawn_user_args:
-        print(f'Appending additional systemd-nspawn flags from CLI to config template.')
-
-        cli_systemd_nspawn_user_args = '\n'.join(cli_systemd_nspawn_user_args)
-
-        systemd_nspawn_user_args = config.my_get('systemd_nspawn_user_args')
-        systemd_nspawn_user_args = systemd_nspawn_user_args + '\n' + cli_systemd_nspawn_user_args
-
-        config.my_set('systemd_nspawn_user_args', systemd_nspawn_user_args)
-        is_user_override = True
-
-    if not is_user_override:
-        dprint(
-            f"""
-            HINT: Run `{SCRIPT_NAME} create` without jail_name for an interactive 
-            config; or use CLI args to override the default and/or template 
-            options. 
-            
-            For more info, run: `{SCRIPT_NAME} create --help`
-            """
-        )
-
-    return is_start_now
-
-
-def init_config_from_user_input(config, create_options, jail_name, is_interactive, is_start_now):
-    """
-    Reads the config options from user inputs. The values read will
-    replace the default options.
-    """
-    if not is_interactive:
-        return is_start_now
-
-    print()
-
-    # Set the hostname only if it wasn't already set via CLI or a config
-    # template, falling back to the jail name when necessary
-    if not config.my_get('hostname'):
-        config.my_set('hostname', ask_custom_hostname(jail_name) or jail_name)
-
-    is_cli_distro = create_options.get('distro') is not None
-    is_cli_release = create_options.get('release') is not None
-    is_cli_gpu_passthrough_intel = create_options.get('gpu_passthrough_intel') is not None
-    is_cli_gpu_passthrough_nvidia = create_options.get('gpu_passthrough_nvidia') is not None
-    is_cli_startup = create_options.get('startup') is not None
-    is_config_cloud_variant = config.my_getboolean('cloud')
-    config_distro = config.my_get('distro')
-    config_release = config.my_get('release')
-
-    variant = ('cloud' if is_config_cloud_variant else 'default') + ' variant'
-    recommended_prompt = f'Install the recommended image ({config_distro} {config_release} - {variant})?'
-
-    if not is_cli_distro and not is_cli_release and not agree(recommended_prompt, 'y'):
-        dprint(
-            f"""
-            {YELLOW}{BOLD}WARNING: ADVANCED USAGE{NORMAL}
-
-            You may now choose from a list which distro to install.
-            But not all of them may work with {SCRIPT_NAME} since these images are made for LXC.
-            Distros based on systemd probably work (e.g. Ubuntu, Arch Linux and Rocky Linux).
-            """
-        )
-
-        input(f'{GREEN}Press Enter to continue...{NORMAL}')
-        print()
-
-        if not is_config_cloud_variant:
-            print()
-            prompt = 'Would you like to download the CLOUD variant to install the distro using cloud-init?'
-            agree_with_default(config, 'cloud', prompt)
-
-            is_config_cloud_variant = config.my_getboolean('cloud')
-            print()
-
-        if run_lxc_download_script(is_cloud_variant=is_config_cloud_variant) != 0:
-            sys.exit(1)
-
-        print()
-        print('Choose from the DIST column.')
-        config.my_set('distro', input(f'{GREEN}Distro:{NORMAL} '))
-
-        print()
-        print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
-        config.my_set('release', input(f'{GREEN}Release:{NORMAL} '))
-
-    if not is_cli_gpu_passthrough_intel and not config.my_getboolean('gpu_passthrough_intel'):
-        agree_with_default(config, 'gpu_passthrough_intel', 'Passthrough the Intel GPU (if present)?')
-
-    if not is_cli_gpu_passthrough_nvidia and not config.my_getboolean('gpu_passthrough_nvidia'):
-        agree_with_default(config, 'gpu_passthrough_nvidia', 'Passthrough the NVIDIA GPU (if present)?')
-
-    if not config.my_getboolean('seccomp'):
-        prompt = 'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
-        config.my_set('seccomp', agree(prompt, 'n'))
-
-    dprint(
-        f"""
-        {YELLOW}{BOLD}WARNING: CHECK SYNTAX{NORMAL}
-
-        You may pass additional flags to systemd-nspawn.
-        With incorrect flags the jail may not start.
-        It is possible to correct/add/remove flags post-install.
-        """
-    )
-
-    if agree('Show the man page for systemd-nspawn?', 'n'):
-        subprocess.run(['man', 'systemd-nspawn'])
-    else:
-        try:
-            base_os = platform.freedesktop_os_release().get('VERSION_CODENAME', config_release)
-        except AttributeError:
-            base_os = config_release
-
-        dprint(
-            f"""
-            You may read the systemd-nspawn manual online:
-            https://manpages.debian.org/{base_os}/systemd-container/systemd-nspawn.1.en.html
-            """
-        )
-
-    # Backslashes and colons need to be escaped in bind mount
-    # options. For example, to bind mount a file called:
-    #
-    # weird chars :?\"
-    #
-    # the corresponding command would be:
-    #
-    # --bind-ro='/mnt/data/weird chars \:?\\"'
-    dprint(
-        """
-        Would you like to add additional systemd-nspawn flags?
-          - If you have something to add, enter one or more flags separated by spaces
-          - If you have nothing to add, press ENTER to continue
-          - Additional flags will be appended to systemd_nspawn_user_args defined in a config template
-        
-        For example to mount directories inside the jail you may:
-        
-        Mount the TrueNAS location /mnt/pool/dataset to the /home directory of the jail with:
-        --bind='/mnt/pool/dataset:/home'
-        
-        Or the same, but readonly, with:
-        --bind-ro='/mnt/pool/dataset:/home'
-        
-        Or create macvlan interface with:
-        --network-macvlan=eno1 --resolv-conf=bind-host
-        """
-    )
-
-    additional_user_args = shlex.split(input(f'{GREEN}Additional Flags:{NORMAL} ') or '')
-
-    if additional_user_args:
-        print(f'Appending additional systemd-nspawn flags from user input to config template.')
-
-        additional_user_args = '\n'.join(additional_user_args)
-
-        systemd_nspawn_user_args = config.my_get('systemd_nspawn_user_args')
-        systemd_nspawn_user_args = systemd_nspawn_user_args + '\n' + additional_user_args
-
-        config.my_set('systemd_nspawn_user_args', systemd_nspawn_user_args)
-
-    dprint(
-        f"""
-        The `{SCRIPT_NAME} startup` command can automatically start a 
-        selection of jails. This comes in handy when you want to 
-        automatically start multiple jails after booting TrueNAS CE 
-        (e.g. from a Post Init Script).
-        """
-    )
-
-    if not is_cli_startup and not config.my_getboolean('startup'):
-        prompt = f'Do you want to start this jail with the following startup command?: {SCRIPT_NAME} startup?'
-        config.my_set('startup', agree(prompt, 'n'))
-        print()
-
-    if not is_start_now:
-        prompt = 'Do you want to start this jail IMMEDIATELY after creating the jail?'
-        is_start_now = agree(prompt, 'y')
-        print()
-
-    return is_start_now
-
-
-
-
-
-def get_jail_os_info(jail_name):
-    os_info = {}
-
-    with Chroot(get_jail_rootfs_path(jail_name)):
-        # Use chroot to correctly resolve os-release symlink (for nixos)
-        for os_release in ['/etc/os-release', '/usr/lib/os-release']:
-            try:
-                os_release = Path(os_release).read_text('utf-8')
-                os_release = csv.reader(os_release.splitlines(), delimiter='=')
-                os_info = dict(os_release)
-                break
-            except (OSError, FileNotFoundError, PermissionError, UnicodeDecodeError):
-                # Ignore failure and just continue
-                pass
-
-    return os_info
-
-
 def create_jail(**create_options):
     return Jail().create(**create_options)
-
-
-def jail_is_running(jail_name):
-    try:
-        subprocess.run(['machinectl', 'show', jail_name], check=True, capture_output=True)
-    except subprocess.CalledProcessError:
-        return False
-
-    return True
 
 
 def edit_jail(jail_name):
@@ -2941,27 +2988,6 @@ def remove_jail(jail_name):
     return Jail(jail_name).remove()
 
 
-def print_table(header, list_of_objects, empty_value_indicator):
-    # Find max width for each column
-    widths = defaultdict(int)
-
-    for obj in list_of_objects:
-        for hdr in header:
-            value = obj.get(hdr)
-
-            if value is None:
-                obj[hdr] = value = empty_value_indicator
-
-            widths[hdr] = max(widths[hdr], len(str(value)), len(str(hdr)))
-
-    # Print header
-    print(UNDERLINE + ' '.join(hdr.upper().ljust(widths[hdr]) for hdr in header) + NORMAL)
-
-    # Print rows
-    for obj in list_of_objects:
-        print(' '.join(str(obj.get(hdr)).ljust(widths[hdr]) for hdr in header))
-
-
 def list_jails():
     """
     List all available and running jails.
@@ -2976,6 +3002,7 @@ def startup_jails():
     return Jail().startup()
 
 
+# FIXME: Create Command class and move this there
 def split_at_string(lst, string):
     try:
         index = lst.index(string)
@@ -2983,14 +3010,14 @@ def split_at_string(lst, string):
     except ValueError:
         return lst, []
 
-
+# FIXME: Create Command class and move this there
 def init_parser():
     parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER, allow_abbrev=False)
     parser.add_argument('--version', action='version', version=__version__)
 
     return parser
 
-
+# FIXME: Create Command class and move this there
 def add_parser(subparser, **kwargs):
     # Always add help except for when explicitly disabled
     is_add_help = kwargs.get('add_help', True)
@@ -3038,7 +3065,7 @@ def add_parser(subparser, **kwargs):
 
     return parser
 
-
+# FIXME: Create Command class and move this there
 def init_commands(parser):
     subparsers = parser.add_subparsers(
         title='commands',
@@ -3248,7 +3275,7 @@ def init_commands(parser):
 
     return commands
 
-
+# FIXME: Create Command class and move this there
 def show_help_when_needed(parser, commands):
     # Ignore all args after the first '--'
     args_to_parse = split_at_string(sys.argv[1:], '--')[0]
@@ -3293,7 +3320,7 @@ def show_help_when_needed(parser, commands):
             e.parser.print_help()
             sys.exit()
 
-
+# FIXME: Create Command class and move this there
 def run_command(parser):
     # Parse to find command and function and ignore unknown args, which may be
     # present, such as args intended to pass through to systemd-run
@@ -3311,7 +3338,7 @@ def run_command(parser):
 
         if agree('Create a new jail?', 'y'):
             print()
-            sys.exit(create_jail())
+            sys.exit(Jail().create())
 
         parser.print_help()
         sys.exit()
