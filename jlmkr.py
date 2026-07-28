@@ -1575,6 +1575,30 @@ class Jail:
         self._return_code = systemd_run.returncode
 
 
+    def _exec_command(self, cmd):
+        """
+        Executes a command in the Jail with given name.
+        """
+        systemd_run = [
+            'systemd-run',
+            '--machine',
+            self._name,
+            '--quiet',
+            '--pipe',
+            '--wait',
+            '--collect',
+            '--service-type=exec',
+            *cmd,
+        ]
+
+        try:
+            systemd_run = subprocess.run(systemd_run, check=True)
+        except subprocess.CalledProcessError as e:
+            raise e
+
+        return systemd_run
+
+
     def _run_initial_setup(self, initial_setup):
         """
         Handles the initial setup after Jail is up and running (for the
@@ -1616,7 +1640,7 @@ class Jail:
                 f'/{initial_setup_file_name}',
             ]
 
-            systemd_run = self.exec(systemd_run, False)
+            systemd_run = self._exec_command(systemd_run)
         except subprocess.CalledProcessError as e:
             Message.eprint('Tried to run the following commands inside the Jail:')
             Message.eprint(initial_setup)
@@ -2828,45 +2852,29 @@ class Jail:
         return self.start()
 
 
-# FIXME: Refactor shell_jail to use split_args similar to status, then handle the Jail name
     def shell(self, args):
         """
         Opens a shell in the Jail with given name.
         """
         try:
-            machinectl = subprocess.run(['machinectl', 'shell'] + args, check=True)
+            machinectl = subprocess.run(['machinectl', 'shell', self._name, *args], check=True)
         except subprocess.CalledProcessError as e:
             return e.returncode
 
         return machinectl.returncode
 
 
-# FIXME: Break this out into two separate methods so that is_return_code doesn't need to be used
-    def exec(self, cmd, is_return_code=True):
+    def exec(self, cmd):
         """
-        Executes a command in the Jail with given name.
+        Executes a command in the Jail with given name and returns the
+        return code
         """
-        systemd_run = [
-            'systemd-run',
-            '--machine',
-            self._name,
-            '--quiet',
-            '--pipe',
-            '--wait',
-            '--collect',
-            '--service-type=exec',
-            *cmd,
-        ]
-
         try:
-            systemd_run = subprocess.run(systemd_run, check=True)
+            systemd_run = self._exec_command(cmd)
         except subprocess.CalledProcessError as e:
-            if not is_return_code:
-                raise e
-
             return e.returncode
 
-        return systemd_run.returncode if is_return_code else systemd_run
+        return systemd_run.returncode
 
 
 class Jailmaker:
@@ -2952,7 +2960,7 @@ class Jailmaker:
             {
                 'name': 'exec',
                 'help': 'Execute a command in the Jail',
-                'func': lambda jail_name, cmd, is_return_code=True: Jail(jail_name).exec(cmd, is_return_code),
+                'func': lambda jail_name, cmd: Jail(jail_name).exec(cmd),
                 'split_args': True,
                 'options_or_positional_args': [
                     self._JAIL_NAME_HELP.copy(),
@@ -3022,9 +3030,10 @@ class Jailmaker:
             {
                 'name': 'shell',
                 'help': 'Open a shell in running Jail (alias for machinectl shell)',
-                'func': Jail().shell,
-                'add_help': False,
+                'func': lambda jail_name, args: Jail(jail_name).shell(args),
+                'split_args': True,
                 'options_or_positional_args': [
+                    self._JAIL_NAME_HELP.copy(),
                     {
                         'name_or_flags': 'args',
                         'help': 'Args to pass to machinectl shell',
@@ -3098,9 +3107,6 @@ class Jailmaker:
 
     @staticmethod
     def _add_parser(subparser, **kwargs):
-        # Always add help except for when explicitly disabled
-        is_add_help = kwargs.get('add_help', True)
-
         # Commands having additional arguments after the Jail name
         is_split_args = kwargs.pop('split_args', False)
 
@@ -3120,13 +3126,12 @@ class Jailmaker:
 
         parser.set_defaults(is_split_args=is_split_args)
 
-        if is_add_help:
-            parser.add_argument(
-                '-h',
-                '--help',
-                help='Show this help message and exit',
-                action='store_true'
-            )
+        parser.add_argument(
+            '-h',
+            '--help',
+            help='Show this help message and exit',
+            action='store_true'
+        )
 
         for params in options_or_positional_args:
             name_or_flags = params.pop('name_or_flags')
@@ -3136,11 +3141,6 @@ class Jailmaker:
                 continue
 
             parser.add_argument(name_or_flags, **params)
-
-        # Setting the add_help after the parser has been created with
-        # _add_parser() has no effect, but it allows a lookup if this
-        # parser has a help message available
-        parser.add_help = is_add_help
 
         return parser
 
@@ -3359,11 +3359,6 @@ class Jailmaker:
 
             self._parser.print_help()
             sys.exit()
-
-        if command == 'shell':
-            # Pass anything after the "shell" command to machinectl
-            _, shell_args = self._split_at_string(args_to_parse, command)
-            sys.exit(args['func'](shell_args))
 
         if is_split_args and jail_name:
             jlmkr_args, remaining_args = self._split_at_string(args_to_parse, jail_name)
