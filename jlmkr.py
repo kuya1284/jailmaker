@@ -190,6 +190,7 @@ SHORTNAME = 'jlmkr'
 VERSION_GOLDEYE = '25.10'
 
 
+# FIXME: Move to Message class
 # Colors are only needed for an interactive TTY
 is_tty = sys.stdout.isatty()
 BOLD = '\033[1m' if is_tty else ''
@@ -199,8 +200,10 @@ YELLOW = '\033[93m' if is_tty else ''
 UNDERLINE = '\033[4m' if is_tty else ''
 NORMAL = '\033[0m' if is_tty else ''
 
+# FIXME: Create Message.get_disclaimer()
 DISCLAIMER = f"""{YELLOW}{BOLD}{__disclaimer__}{NORMAL}"""
 
+# FIXME: Move to KeyValueParser
 # Used in parser getters to indicate the default behavior when a
 # specific option is not found, which is needed to ensure `None` as a
 # valid fallback value.
@@ -834,6 +837,78 @@ class Downloader:
         return True
 
 
+class LXC:
+    @staticmethod
+    def get_images(
+        jail_name=None,
+        jail_path=None,
+        jail_rootfs_path=None,
+        distro=None,
+        release=None,
+        is_cloud_variant=False
+    ):
+        """
+        Fetches the Jip-Hop LXC download script and executes it to
+        return a list available images to create Jails from.
+        """
+        arch = 'amd64'
+        lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
+        lxc_cache = lxc_dir / 'cache'
+        lxc_download_script = lxc_dir / 'lxc-download.sh'
+        env_vars = {'LXC_CACHE_PATH': str(lxc_cache)}
+
+        # Create the LXC directories when needed
+        lxc_dir.mkdir(parents=True, exist_ok=True)
+        lxc_dir.chmod(0o755)
+
+        lxc_cache.mkdir(parents=True, exist_ok=True)
+        lxc_cache.chmod(0o755)
+
+        # Get the LXC download script if not present locally (or when
+        # the hash doesn't match)
+        downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
+
+        if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
+            Message.eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
+            return 1
+
+        lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
+
+        if None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
+            # List images
+            lxc_download = [lxc_download_script, '--list', f'--arch={arch}'] + lxc_cloud_variant
+            lxc_list = subprocess.Popen(lxc_download, stdout=subprocess.PIPE, env=env_vars)
+
+            for line in iter(lxc_list.stdout.readline, b''):
+                line = line.decode().strip()
+
+                # Filter out the known incompatible distros
+                exclude = r'^(alpine|amazonlinux|busybox|devuan|funtoo|openwrt|plamo|voidlinux)\s'
+
+                if not re.match(exclude, line):
+                    print(line)
+
+            return lxc_list.wait()
+
+        try:
+            lxc_download = [
+                lxc_download_script,
+                f'--name={jail_name}',
+                f'--path={jail_path}',
+                f'--rootfs={jail_rootfs_path}',
+                f'--arch={arch}',
+                f'--dist={distro}',
+                f'--release={release}',
+            ]
+
+            subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
+        except subprocess.CalledProcessError as e:
+            Message.eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
+            return e.returncode
+
+        return 0
+
+
 class GPU:
     @staticmethod
     def intel_fail(error_msg):
@@ -1387,78 +1462,6 @@ class Jail:
             return []
 
 
-# FIXME: Move this to Jailmaker or create LXC class
-    @staticmethod
-    def get_lxc_images(
-        jail_name=None,
-        jail_path=None,
-        jail_rootfs_path=None,
-        distro=None,
-        release=None,
-        is_cloud_variant=False
-    ):
-        """
-        Fetches the Jip-Hop LXC download script and executes it to
-        return a list available images to create Jails from.
-        """
-        arch = 'amd64'
-        lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
-        lxc_cache = lxc_dir / 'cache'
-        lxc_download_script = lxc_dir / 'lxc-download.sh'
-        env_vars = {'LXC_CACHE_PATH': str(lxc_cache)}
-
-        # Create the LXC directories when needed
-        lxc_dir.mkdir(parents=True, exist_ok=True)
-        lxc_dir.chmod(0o755)
-
-        lxc_cache.mkdir(parents=True, exist_ok=True)
-        lxc_cache.chmod(0o755)
-
-        # Get the LXC download script if not present locally (or when
-        # the hash doesn't match)
-        downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
-
-        if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
-            Message.eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
-            return 1
-
-        lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
-
-        if None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
-            # List images
-            lxc_download = [lxc_download_script, '--list', f'--arch={arch}'] + lxc_cloud_variant
-            lxc_list = subprocess.Popen(lxc_download, stdout=subprocess.PIPE, env=env_vars)
-
-            for line in iter(lxc_list.stdout.readline, b''):
-                line = line.decode().strip()
-
-                # Filter out the known incompatible distros
-                exclude = r'^(alpine|amazonlinux|busybox|devuan|funtoo|openwrt|plamo|voidlinux)\s'
-
-                if not re.match(exclude, line):
-                    print(line)
-
-            return lxc_list.wait()
-
-        try:
-            lxc_download = [
-                lxc_download_script,
-                f'--name={jail_name}',
-                f'--path={jail_path}',
-                f'--rootfs={jail_rootfs_path}',
-                f'--arch={arch}',
-                f'--dist={distro}',
-                f'--release={release}',
-            ]
-
-            subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
-        except subprocess.CalledProcessError as e:
-            Message.eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
-            return e.returncode
-
-        return 0
-
-
     def _is_running(self):
         if not self._name:
             return False
@@ -1966,7 +1969,7 @@ class Jail:
         is_cli_gpu_passthrough_intel = create_options.get('gpu_passthrough_intel') is not None
         is_cli_gpu_passthrough_nvidia = create_options.get('gpu_passthrough_nvidia') is not None
         is_cli_startup = create_options.get('startup') is not None
-        is_config_cloud_variant = self._config.my_getboolean('cloud')
+        is_config_cloud_variant = self._config.my_getboolean('cloud', False)
         config_distro = self._config.my_get('distro')
         config_release = self._config.my_get('release')
 
@@ -1993,10 +1996,10 @@ class Jail:
                 question = 'Would you like to download the CLOUD variant to install the distro using cloud-init?'
                 _ask_and_set('cloud', question)
 
-                is_config_cloud_variant = self._config.my_getboolean('cloud')
+                is_config_cloud_variant = self._config.my_getboolean('cloud', False)
                 print()
 
-            if self.get_lxc_images(is_cloud_variant=is_config_cloud_variant) != 0:
+            if LXC.get_images(is_cloud_variant=is_config_cloud_variant) != 0:
                 sys.exit(1)
 
             print()
@@ -2284,7 +2287,7 @@ class Jail:
 
         self._set_system_path()
         hostname = self._config.my_get('hostname')
-        is_cloud_variant = self._config.my_getboolean('cloud')
+        is_cloud_variant = self._config.my_getboolean('cloud', False)
         distro = self._config.my_get('distro')
         release = self._config.my_get('release')
 
@@ -2318,7 +2321,7 @@ class Jail:
             # isn't needed
             jail_config_path.open('a').close()
 
-            code = self.get_lxc_images(
+            return_code = LXC.get_images(
                 self._name,
                 self._system_path,
                 self._rootfs_path,
@@ -2327,9 +2330,9 @@ class Jail:
                 is_cloud_variant
             )
 
-            if code != 0:
+            if return_code != 0:
                 self._cleanup()
-                return code
+                return return_code
 
             # Assuming the name of the Jail is "myjail" and the command
             # "machinectl shell myjail" fails, try the following:
@@ -3001,19 +3004,19 @@ class Jail:
 
 
 class Jailmaker:
-    JAIL_NAME_HELP = {
+    _JAIL_NAME_HELP = {
         'name_or_flags': 'jail_name',
         'help': 'Name of the Jail'
     }
 
-    COMMANDS = [
+    _COMMANDS = [
         {
             'name': 'create',
             'help': 'Create a new Jail',
             'func': Jail().create,
             'split_args': True,
             'options_or_positional_args': [
-                JAIL_NAME_HELP | {'nargs': '?'},
+                _JAIL_NAME_HELP | {'nargs': '?'},
                 {
                     'name_or_flags': '--cloud',
                     'help': 'Install cloud variant of the Linux distribution; allows the Jail to be provisioned using cloud-init; requires --distro and --release',
@@ -3076,7 +3079,7 @@ class Jailmaker:
             'name': 'edit',
             'help': f'Edit Jail config with "{System.get_text_editor()}" text editor',
             'func': lambda jail_name: Jail(jail_name).edit(),
-            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
+            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
         },
         {
             'name': 'exec',
@@ -3084,7 +3087,7 @@ class Jailmaker:
             'func': lambda jail_name, cmd, is_return_code=True: Jail(jail_name).exec(cmd, is_return_code),
             'split_args': True,
             'options_or_positional_args': [
-                JAIL_NAME_HELP.copy(),
+                _JAIL_NAME_HELP.copy(),
                 {
                     'name_or_flags': 'cmd',
                     'help': 'Command to execute',
@@ -3095,7 +3098,7 @@ class Jailmaker:
         {
             'name': 'images',
             'help': 'List available images to create Jails from',
-            'func': lambda cloud: Jail().get_lxc_images(is_cloud_variant=cloud),
+            'func': lambda cloud: LXC.get_images(is_cloud_variant=cloud),
             'options_or_positional_args': [
                 {
                     'name_or_flags': '--cloud',
@@ -3115,7 +3118,7 @@ class Jailmaker:
             'func': lambda jail_name, args: Jail(jail_name).show_log(args),
             'split_args': True,
             'options_or_positional_args': [
-                JAIL_NAME_HELP.copy(),
+                _JAIL_NAME_HELP.copy(),
                 {
                     'name_or_flags': 'args',
                     'help': 'Args to pass to journalctl',
@@ -3126,7 +3129,7 @@ class Jailmaker:
         {
             'name': 'nvidia',
             'help': 'Install or uninstall NVIDIA Proprietary driver on host (TrueNAS Goldeye or newer only)',
-            'func': GPU().install_or_uninstall_nvidia_proprietary_driver,
+            'func': GPU.install_or_uninstall_nvidia_proprietary_driver,
             'options_or_positional_args': [
                 {
                     'name_or_flags': '--action',
@@ -3140,13 +3143,13 @@ class Jailmaker:
             'name': 'remove',
             'help': 'Remove a Jail',
             'func': lambda jail_name: Jail(jail_name).remove(),
-            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
+            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
         },
         {
             'name': 'restart',
             'help': 'Restart a running Jail',
             'func': lambda jail_name: Jail(jail_name).restart(),
-            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
+            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
         },
         {
             'name': 'shell',
@@ -3165,7 +3168,7 @@ class Jailmaker:
             'name': 'start',
             'help': 'Start a Jail',
             'func': lambda jail_name: Jail(jail_name).start(),
-            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
+            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
         },
 # FIXME: Refactor... move Jail.startup() to Jailmaker
         {
@@ -3179,7 +3182,7 @@ class Jailmaker:
             'func': lambda jail_name, args: Jail(jail_name).show_status(args),
             'split_args': True,
             'options_or_positional_args': [
-                JAIL_NAME_HELP.copy(),
+                _JAIL_NAME_HELP.copy(),
                 {
                     'name_or_flags': 'args',
                     'help': 'Args to pass to systemctl',
@@ -3191,7 +3194,7 @@ class Jailmaker:
             'name': 'stop',
             'help': 'Stop a running Jail',
             'func': lambda jail_name: Jail(jail_name).stop(),
-            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
+            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
         },
     ]
 
@@ -3208,7 +3211,7 @@ class Jailmaker:
 
         self._commands = {}
 
-        for definition in self.COMMANDS:
+        for definition in self._COMMANDS:
             command = definition.get('name')
             self._commands[command] = self._add_parser(subparser, **definition)
 
@@ -3378,7 +3381,7 @@ def main():
     if SCRIPT_PATH.stat().st_uid != 0:
         Message.fail(dedent(
             f"""
-            {RED}Script must be owned by root... 
+            {RED}{SCRIPT_NAME} must be owned by root... 
             
             {YELLOW}Fix it manually with: `sudo chown root {SCRIPT_PATH}{NORMAL}`.
             """
@@ -3388,7 +3391,9 @@ def main():
 
     if os.getuid() != 0:
         jailmaker.show_help()
-        Message.fail(f'{RED}Jailmaker script must be run as root.{NORMAL}')
+
+        print()
+        Message.fail(f'{RED}{SCRIPT_NAME} must be run as root.{NORMAL}\n')
 
     # Set appropriate permissions (if not already set) for this file,
     # since it's executed as root
