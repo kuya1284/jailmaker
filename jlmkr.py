@@ -23,13 +23,13 @@ import os
 import platform
 import re
 import readline
+import requests
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 
 from collections import defaultdict
 from inspect import cleandoc
@@ -578,6 +578,8 @@ class System:
             if editor := os.environ.get(key):
                 return shutil.which(editor)
 
+            return None
+
         return (get_from_environ('VISUAL')
             or get_from_environ('EDITOR')
             or shutil.which('editor')
@@ -741,6 +743,87 @@ class System:
         time.sleep(1)
 
 
+class Downloader:
+    def __init__(self, url, save_path):
+        self._url = url
+        self._save_path = save_path
+
+
+    @staticmethod
+    def _validate_sha256(file_path, digest):
+        """
+        Validates if a file matches a sha256 digest.
+        """
+        file_hash = None
+
+        try:
+            with file_path.open('rb') as f:
+                file_hash = hashlib.sha256(f.read()).hexdigest()
+        except FileNotFoundError:
+            return False
+
+        return file_hash and file_hash == digest
+
+
+    def get(self, is_show_progress=False):
+        """
+        Downloads a file using wget instead of the urllib library to
+        have the ability to display a progress bar without extra logic
+        to handle chunked data. Also, urllib.request.urlretrieve()
+        doesn't pass a User Agent, which could cause some downloads to
+        fail. This will also fall back to using the requests library in
+        the event wget isn't installed on the system.
+        """
+        try:
+            wget = [
+                'wget',
+                '-q',
+                '--show-progress' if is_show_progress else '',
+                self._url,
+                '-O',
+                self._save_path
+            ]
+
+            subprocess.run(wget, check=True)
+        except subprocess.CalledProcessError:
+            # Falling back to requests.get() and without a progress bar
+            file = requests.get(self._url, stream=True)
+
+            with open(self._save_path, 'wb') as fp:
+                for chunk in file.iter_content(chunk_size=4096):
+                    if not chunk:
+                        continue
+
+                    fp.write(chunk)
+
+            if not (self._save_path.exists() and self._save_path.stat().st_size > 0):
+                return False
+
+        return True
+
+
+    def get_and_validate(self, digest, is_show_progress=False):
+        """
+        Downloads a file, then validates its authenticity.
+        """
+        try:
+            # Remove the file if not owned by root, so it can be
+            # downloaded again
+            if self._save_path.stat().st_uid != 0:
+                self._save_path.unlink()
+        except FileNotFoundError:
+            pass
+
+        if not self._validate_sha256(self._save_path, digest):
+            if not (self.get(is_show_progress)
+                and self._validate_sha256(self._save_path, digest)
+            ):
+                return False
+
+        self._save_path.chmod(0o700)
+        return True
+
+
 class Jail:
     def __init__(self, name=None):
         self._name = name
@@ -817,7 +900,6 @@ class Jail:
             return []
 
 
-# FIXME: Create Downloader class and move some of the logic
     @staticmethod
     def get_lxc_images(
         jail_name=None,
@@ -844,22 +926,13 @@ class Jail:
         lxc_cache.mkdir(parents=True, exist_ok=True)
         lxc_cache.chmod(0o755)
 
-        try:
-            if lxc_download_script.stat().st_uid != 0:
-                lxc_download_script.unlink()
-        except FileNotFoundError:
-            pass
-
         # Get the LXC download script if not present locally (or when the
         # hash doesn't match)
-        if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
-            urllib.request.urlretrieve(DOWNLOAD_SCRIPT_URL, lxc_download_script)
+        downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
-            if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
-                Message.eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
-                return 1
-
-        lxc_download_script.chmod(0o700)
+        if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
+            Message.eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
+            return 1
 
         lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
 
@@ -2575,23 +2648,18 @@ def download_nvidia_proprietary_driver():
     driver_file = Path('/tmp/nvidia.raw')
     checksum_file = Path('/tmp/nvidia.raw.sha256')
 
-# FIXME: Create method in a new Downloader class then refactor the following
-    try:
-        subprocess.run(['wget', '-q', driver_url, '-O', driver_file], check=True)
-    except subprocess.CalledProcessError:
-        nvidia_fail('Failed to download the NVIDIA Proprietary driver system extension')
+    downloader = Downloader(checksum_url, checksum_file)
 
-    try:
-        subprocess.run(['wget', '-q', checksum_url, '-O', checksum_file], check=True)
-    except subprocess.CalledProcessError:
+    if not downloader.get():
         nvidia_fail('Failed to download the NVIDIA Proprietary driver checksum')
 
-    # Validate hash to ensure a successful download
-    expected_checksum = checksum_file.read_text().strip()
+    downloader = Downloader(driver_url, driver_file)
+    digest = checksum_file.read_text().strip()
     checksum_file.unlink(missing_ok=True)
 
-    if not validate_sha256(driver_file, expected_checksum):
-        nvidia_fail('NVIDIA Proprietary driver is corrupt and must be downloaded again')
+    # Validate hash to ensure a successful download
+    if not downloader.get_and_validate(digest, True):
+        nvidia_fail('Failed to download the NVIDIA Proprietary driver system extension')
 
     return driver_file
 
@@ -2934,22 +3002,6 @@ def restart_jail(jail_name):
     Restart jail with given name.
     """
     return Jail(jail_name).restart()
-
-
-# FIXME: Create Downloader class and move this there
-def validate_sha256(file_path, digest):
-    """
-    Validates if a file matches a sha256 digest.
-    """
-    file_hash = None
-
-    try:
-        with file_path.open('rb') as f:
-            file_hash = hashlib.sha256(f.read()).hexdigest()
-    except FileNotFoundError:
-        return False
-
-    return file_hash == digest
 
 
 def list_images(cloud):
