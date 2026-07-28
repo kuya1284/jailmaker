@@ -494,6 +494,65 @@ class Chroot:
         os.chdir(self.initial_cwd)
 
 
+class Message:
+    @staticmethod
+    def eprint(*args, **kwargs):
+        """
+        Print to stderr.
+        """
+        print(*args, file=sys.stderr, **kwargs)
+
+
+    @staticmethod
+    def dprint(message, is_error=False):
+        message = dedent(message)
+
+        if is_error:
+            Message.eprint(message)
+            return
+
+        print(message)
+
+
+    @staticmethod
+    def fail(*args, **kwargs):
+        """
+        Print to stderr and exit.
+        """
+        Message.eprint(*args, **kwargs)
+        sys.exit(1)
+
+
+    @staticmethod
+    def confirm(question, default=None):
+        """
+        Ask user a yes/no question.
+        """
+        hint = '[Y/n]' if default == 'y' else '[y/n]'
+        hint = '[y/N]' if default == 'n' else hint
+
+        while True:
+            user_input = input(f'{GREEN}{question} {hint}{NORMAL} ') or default
+
+            if user_input.lower() in ['y', 'n']:
+                return user_input.lower() == 'y'
+
+            Message.eprint('Invalid input. Please type "y" for yes or "n" for no and press enter.')
+
+
+    @staticmethod
+    def input_with_default(prompt, default):
+        """
+        Ask user for input with a default value already provided.
+        """
+        readline.set_startup_hook(lambda: readline.insert_text(default))
+
+        try:
+            return input(f'{GREEN}{prompt}{NORMAL}')
+        finally:
+            readline.set_startup_hook()
+
+
 class System:
     @staticmethod
     def get_truenas_version():
@@ -595,7 +654,7 @@ class System:
         zfs_base_path = System.get_zfs_dataset(SCRIPT_DIR_PATH)
 
         if not zfs_base_path:
-            fail('Failed to get dataset path for Jailmaker directory.')
+            Message.fail('Failed to get dataset path for Jailmaker directory.')
 
         return Path(zfs_base_path)
 
@@ -613,7 +672,7 @@ class System:
         relative_path = System.get_relative_path_in_jailmaker_dir(absolute_path)
         dataset_to_create = System.get_zfs_base_path() / relative_path
 
-        eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
+        Message.eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
 
         # subprocess.CalledProcessError will be caught by create_jail()
         subprocess.run(['zfs', 'create', dataset_to_create], check=True)
@@ -630,7 +689,7 @@ class System:
         relative_path = System.get_relative_path_in_jailmaker_dir(jail_path)
         dataset_to_remove = System.get_zfs_base_path() / relative_path
 
-        eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
+        Message.eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
 
         # subprocess.CalledProcessError will be caught by create_jail()
         subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
@@ -717,7 +776,7 @@ class Jail:
 
         if warn:
             print()
-            eprint(f'{RED}A Jail with this name, "{name}", already exists.{NORMAL}')
+            Message.eprint(f'{RED}A Jail with this name, "{name}", already exists.{NORMAL}')
 
         return False
 
@@ -734,7 +793,7 @@ class Jail:
         ):
             return True
 
-        dprint(
+        Message.dprint(
             f"""
             {YELLOW}{BOLD}WARNING: INVALID NAME{NORMAL}
     
@@ -758,20 +817,7 @@ class Jail:
             return []
 
 
-# FIXME: Create a Message class and move this there
-    @staticmethod
-    def _input_with_default(prompt, default):
-        """
-        Ask user for input with a default value already provided.
-        """
-        readline.set_startup_hook(lambda: readline.insert_text(default))
-
-        try:
-            return input(f'{GREEN}{prompt}{NORMAL}')
-        finally:
-            readline.set_startup_hook()
-
-
+# FIXME: Create Downloader class and move some of the logic
     @staticmethod
     def get_lxc_images(
         jail_name=None,
@@ -810,7 +856,7 @@ class Jail:
             urllib.request.urlretrieve(DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
             if not validate_sha256(lxc_download_script, DOWNLOAD_SCRIPT_DIGEST):
-                eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
+                Message.eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
                 return 1
 
         lxc_download_script.chmod(0o700)
@@ -846,13 +892,13 @@ class Jail:
 
             subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
         except subprocess.CalledProcessError as e:
-            eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
+            Message.eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
             return e.returncode
 
         return 0
 
 
-# FIXME: Create an NVIDIA class and move this there
+# FIXME: Create an GPU class and move this there
     @staticmethod
     def install_or_uninstall_nvidia_proprietary_driver(**driver_options):
         """
@@ -870,7 +916,7 @@ class Jail:
             backup_driver_file = get_nvidia_open_driver_backup_file()
 
             if not backup_driver_file.is_file():
-                eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
+                Message.eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
                 return 1
 
             print('Restoring the NVIDIA Open Kernel driver...')
@@ -1020,7 +1066,7 @@ class Jail:
         try:
             systemd_run = subprocess.run(systemd_command, check=True)
         except subprocess.CalledProcessError as e:
-            dprint(
+            Message.dprint(
                 f"""
                 {RED}Failed to start Jail {self._name}...{NORMAL}
                 In case of a config error, you may fix it with:
@@ -1079,12 +1125,12 @@ class Jail:
 
             systemd_run = self.exec(systemd_run, False)
         except subprocess.CalledProcessError as e:
-            eprint('Tried to run the following commands inside the jail:')
-            eprint(initial_setup)
-            eprint()
-            eprint(f'{RED}{BOLD}Failed to run initial setup...')
-            eprint(f'You may want to manually run /{initial_setup_file_name} inside the jail for debugging purposes.')
-            eprint(f'Or stop and remove the jail and try again.{NORMAL}')
+            Message.eprint('Tried to run the following commands inside the jail:')
+            Message.eprint(initial_setup)
+            Message.eprint()
+            Message.eprint(f'{RED}{BOLD}Failed to run initial setup...')
+            Message.eprint(f'You may want to manually run /{initial_setup_file_name} inside the jail for debugging purposes.')
+            Message.eprint(f'Or stop and remove the jail and try again.{NORMAL}')
 
             self._return_code = e.returncode
             return
@@ -1113,7 +1159,7 @@ class Jail:
             with jail_config_path.open('r') as fp:
                 self._config.my_read_file(fp)
         except FileNotFoundError:
-            eprint(f'Unable to find config file: {jail_config_path}')
+            Message.eprint(f'Unable to find config file: {jail_config_path}')
             return None
 
         return self._config
@@ -1140,19 +1186,21 @@ class Jail:
             print(f'Reading options from config template: {config_path}.')
 
             if not self._config.my_read(config_path):
-                fail(f'Failed to read config template {config_path}. Exiting!')
+                Message.fail(f'Failed to read config template {config_path}. Exiting!')
 
             print('Options read from file successful.')
             return
 
-        if not (is_interactive and agree('Do you wish to create a jail from a config template?', 'n')):
+        question = 'Do you wish to create a jail from a config template?'
+
+        if not (is_interactive and Message.confirm(question, 'n')):
             print('No config template to read from... continuing...')
             return
 
         # Read and initialize from interactive text editor
         print('Reading options from config template entered via interactive text editor.')
 
-        dprint(
+        Message.dprint(
             """
             A text editor will open so you can provide the config template.
     
@@ -1185,11 +1233,11 @@ class Jail:
         is_cli_release = create_options.get('release') is not None
 
         if is_cli_distro and not is_cli_release:
-            fail('You must specify the --release when using --distro.')
+            Message.fail('You must specify the --release when using --distro.')
         if is_cli_release and not is_cli_distro:
-            fail('You must specify the --distro when using --release.')
+            Message.fail('You must specify the --distro when using --release.')
         if is_cli_cloud_variant and not (is_cli_release and is_cli_release):
-            fail('You must specify the --distro and --release when using --cloud.')
+            Message.fail('You must specify the --distro and --release when using --cloud.')
 
         options = [
             'distro',
@@ -1229,7 +1277,7 @@ class Jail:
             is_user_override = True
 
         if not is_user_override:
-            dprint(
+            Message.dprint(
                 f"""
                 HINT: Run `{SCRIPT_NAME} create` without jail_name for an interactive 
                 config; or use CLI args to override the default and/or template 
@@ -1247,11 +1295,11 @@ class Jail:
         Reads the config options from user inputs. The values read will
         replace the default options.
         """
-# FIXME: Create a Message class and move this there
-        def _ask_custom_hostname(hostname=None):
+# FIXME: Test changes
+        def _ask_for_hostname(hostname):
             while True:
                 prompt = 'Enter hostname for jail (press ENTER or leave blank to use jail name): '
-                hostname = self._input_with_default(prompt, hostname).strip()
+                hostname = Message.input_with_default(prompt, hostname).strip()
 
                 if not hostname:
                     return ''
@@ -1261,10 +1309,9 @@ class Jail:
 
                 return hostname
 
-# FIXME: Create a Message class and move this there
-        def _agree_with_default(config, key, question):
-            default_answer = 'y' if config.my_getboolean(key) else 'n'
-            config.my_set(key, agree(question, default_answer))
+        def _ask_and_set(key, prompt):
+            answer = 'y' if self._config.my_getboolean(key) else 'n'
+            self._config.my_set(key, Message.confirm(prompt, answer))
 
 
         if not is_interactive:
@@ -1275,7 +1322,7 @@ class Jail:
         # Set the hostname only if it wasn't already set via CLI or a config
         # template, falling back to the jail name when necessary
         if not self._config.my_get('hostname'):
-            self._config.my_set('hostname', _ask_custom_hostname(self._name) or self._name)
+            self._config.my_set('hostname', _ask_for_hostname(self._name) or self._name)
 
         is_cli_distro = create_options.get('distro') is not None
         is_cli_release = create_options.get('release') is not None
@@ -1289,8 +1336,8 @@ class Jail:
         variant = ('cloud' if is_config_cloud_variant else 'default') + ' variant'
         recommended_prompt = f'Install the recommended image ({config_distro} {config_release} - {variant})?'
 
-        if not is_cli_distro and not is_cli_release and not agree(recommended_prompt, 'y'):
-            dprint(
+        if not is_cli_distro and not is_cli_release and not Message.confirm(recommended_prompt, 'y'):
+            Message.dprint(
                 f"""
                 {YELLOW}{BOLD}WARNING: ADVANCED USAGE{NORMAL}
     
@@ -1305,11 +1352,9 @@ class Jail:
 
             if not is_config_cloud_variant:
                 print()
-                _agree_with_default(
-                    self._config,
-                    'cloud',
-                    'Would you like to download the CLOUD variant to install the distro using cloud-init?'
-                )
+
+                question = 'Would you like to download the CLOUD variant to install the distro using cloud-init?'
+                _ask_and_set('cloud', question)
 
                 is_config_cloud_variant = self._config.my_getboolean('cloud')
                 print()
@@ -1326,24 +1371,16 @@ class Jail:
             self._config.my_set('release', input(f'{GREEN}Release:{NORMAL} '))
 
         if not is_cli_gpu_passthrough_intel and not self._config.my_getboolean('gpu_passthrough_intel'):
-            _agree_with_default(
-                self._config,
-                'gpu_passthrough_intel',
-                'Passthrough the Intel GPU (if present)?'
-            )
+            _ask_and_set('gpu_passthrough_intel', 'Passthrough the Intel GPU (if present)?')
 
         if not is_cli_gpu_passthrough_nvidia and not self._config.my_getboolean('gpu_passthrough_nvidia'):
-            _agree_with_default(
-                self._config,
-                'gpu_passthrough_nvidia',
-                'Passthrough the NVIDIA GPU (if present)?'
-            )
+            _ask_and_set('gpu_passthrough_nvidia', 'Passthrough the NVIDIA GPU (if present)?')
 
         if not self._config.my_getboolean('seccomp'):
-            prompt = 'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
-            self._config.my_set('seccomp', agree(prompt, 'n'))
+            question = 'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
+            self._config.my_set('seccomp', Message.confirm(question, 'n'))
 
-        dprint(
+        Message.dprint(
             f"""
             {YELLOW}{BOLD}WARNING: CHECK SYNTAX{NORMAL}
     
@@ -1353,7 +1390,7 @@ class Jail:
             """
         )
 
-        if agree('Show the man page for systemd-nspawn?', 'n'):
+        if Message.confirm('Show the man page for systemd-nspawn?', 'n'):
             subprocess.run(['man', 'systemd-nspawn'])
         else:
             try:
@@ -1361,7 +1398,7 @@ class Jail:
             except AttributeError:
                 base_os = config_release
 
-            dprint(
+            Message.dprint(
                 f"""
                 You may read the systemd-nspawn manual online:
                 https://manpages.debian.org/{base_os}/systemd-container/systemd-nspawn.1.en.html
@@ -1376,7 +1413,7 @@ class Jail:
         # the corresponding command would be:
         #
         # --bind-ro='/mnt/data/weird chars \:?\\"'
-        dprint(
+        Message.dprint(
             """
             Would you like to add additional systemd-nspawn flags?
               - If you have something to add, enter one or more flags separated by spaces
@@ -1408,7 +1445,7 @@ class Jail:
 
             self._config.my_set('systemd_nspawn_user_args', systemd_nspawn_user_args)
 
-        dprint(
+        Message.dprint(
             f"""
             The `{SCRIPT_NAME} startup` command can automatically start a 
             selection of jails. This comes in handy when you want to 
@@ -1418,13 +1455,13 @@ class Jail:
         )
 
         if not is_cli_startup and not self._config.my_getboolean('startup'):
-            prompt = f'Do you want to start this jail with the following startup command?: {SCRIPT_NAME} startup?'
-            self._config.my_set('startup', agree(prompt, 'n'))
+            question = f'Do you want to start this jail with the following startup command?: {SCRIPT_NAME} startup?'
+            self._config.my_set('startup', Message.confirm(question, 'n'))
             print()
 
         if not is_start_now:
-            prompt = 'Do you want to start this jail IMMEDIATELY after creating the jail?'
-            is_start_now = agree(prompt, 'y')
+            question = 'Do you want to start this jail IMMEDIATELY after creating the jail?'
+            is_start_now = Message.confirm(question, 'y')
             print()
 
         return is_start_now
@@ -1446,7 +1483,7 @@ class Jail:
         def _ask_jail_name(name):
             while True:
                 print()
-                name = self._input_with_default('Enter jail name: ', name).strip()
+                name = Message.input_with_default('Enter jail name: ', name).strip()
 
                 if not (self._is_valid_name_or_hostname(name)  and self._is_name_available(name)):
                     continue
@@ -1483,7 +1520,7 @@ class Jail:
         Clean up Jail.
         """
         if System.get_zfs_dataset(self._system_path):
-            eprint(f'Cleaning up: {self._system_path}.')
+            Message.eprint(f'Cleaning up: {self._system_path}.')
 
             System.remove_zfs_dataset(self._system_path)
             print()
@@ -1509,7 +1546,7 @@ class Jail:
                     # Reattempt the removal
                     func(path)
 
-            eprint(f'Cleaning up: {self._system_path}.')
+            Message.eprint(f'Cleaning up: {self._system_path}.')
             shutil.rmtree(self._system_path, onerror=_onerror)
             print()
 
@@ -1575,7 +1612,7 @@ class Jail:
         print(DISCLAIMER)
 
         if SCRIPT_DIR_PATH.name != 'jailmaker':
-            dprint(
+            Message.dprint(
                 f"""
                 {SCRIPT_NAME} needs to create files.
                 Currently it can not decide if it is safe to create files in:
@@ -1588,7 +1625,7 @@ class Jail:
             return 1
 
         if not System.get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
-            dprint(
+            Message.dprint(
                 f"""
                 {YELLOW}{BOLD}WARNING: BEWARE OF DATA LOSS{NORMAL}
     
@@ -1691,7 +1728,7 @@ class Jail:
             os_id = self._get_jail_os_info(self._name).get('ID')
 
             if system_name != 'systemd' and os_id and os_id != 'nixos':
-                dprint(
+                Message.dprint(
                     f"""
                     {YELLOW}{BOLD}WARNING: DISTRO NOT SUPPORTED{NORMAL}
     
@@ -1877,7 +1914,7 @@ class Jail:
             return 1
 
         if self._is_name_available(self._name, False):
-            eprint(f'A jail with name {self._name} does not exist.')
+            Message.eprint(f'A jail with name {self._name} does not exist.')
             return 1
 
         jail_config_file = System.get_jail_config_path(self._name)
@@ -1887,7 +1924,7 @@ class Jail:
         try:
             subprocess.run([System.get_text_editor(), jail_config_file], check=True)
         except subprocess.CalledProcessError as e:
-            eprint(f'An error occurred while editing {jail_config_file}.')
+            Message.eprint(f'An error occurred while editing {jail_config_file}.')
             return e.returncode
 
         new_config = jail_config_file.read_text()
@@ -1896,9 +1933,9 @@ class Jail:
             return 0
 
         print()
-        prompt = f'{YELLOW}You must restart "{self._name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
+        question = f'{YELLOW}You must restart "{self._name}" for your changes to take effect. Would you like to restart the Jail now?{NORMAL}'
 
-        if agree(prompt, 'n'):
+        if Message.confirm(question, 'n'):
             print()
             return self.restart()
 
@@ -1914,14 +1951,14 @@ class Jail:
             return 1
 
         if self._is_name_available(self._name, False):
-            eprint(f'A jail with name {self._name} does not exist.')
+            Message.eprint(f'A jail with name {self._name} does not exist.')
             return 1
 
         self._set_system_path()
         dataset = System.get_zfs_dataset(self._system_path)
 
         if dataset:
-            dprint(
+            Message.dprint(
                 f"""
                 {RED}DANGER: THE {BOLD}"{dataset}"{NORMAL}{RED} DATASET IS 
                 GOING TO BE DELETED ALONG WITH ALL ZFS SNAPSHOTS. BACK UP 
@@ -1932,7 +1969,7 @@ class Jail:
         check = input(f'\n{YELLOW}FINAL WARNING: Type "{self._name}" to confirm jail deletion.\n\n{NORMAL}')
 
         if check != self._name:
-            eprint('Wrong name, nothing happened.')
+            Message.eprint('Wrong name, nothing happened.')
             return 1
 
         print()
@@ -1952,7 +1989,7 @@ class Jail:
         Starts jail with given name.
         """
         if self._is_running():
-            eprint(f'Skipped starting jail {self._name}. It appears to be running already...')
+            Message.eprint(f'Skipped starting jail {self._name}. It appears to be running already...')
             return 0
 
         self._set_system_path()
@@ -1962,7 +1999,7 @@ class Jail:
         config = self._parse_config_file(jail_config_path)
 
         if not config:
-            eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
+            Message.eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
             return 1
 
         is_cloud_variant = config.my_getboolean('cloud')
@@ -2075,7 +2112,7 @@ class Jail:
             *shlex.split(config.my_get('systemd_nspawn_user_args')),
         ]
 
-        dprint(
+        Message.dprint(
             f"""
             Starting jail {self._name} with the following command:
     
@@ -2135,19 +2172,17 @@ class Jail:
         """
         Stop jail with given name and wait until stopped.
         """
-# FIXME: Refactor
         if not self._is_running():
             return 0
 
         try:
             machinectl = subprocess.run(['machinectl', 'poweroff', self._name], check=True)
         except subprocess.CalledProcessError as e:
-            eprint('Error while stopping jail.')
+            Message.eprint('Error while stopping jail.')
             return e.returncode
 
         print(f'Wait for {self._name} to stop', end='', flush=True)
 
-    # FIXME: Refactor
         while self._is_running():
             time.sleep(1)
             print('.', end='', flush=True)
@@ -2165,7 +2200,7 @@ class Jail:
         return_code = stop_jail(self._name)
 
         if return_code != 0:
-            eprint('Abort restart.')
+            Message.eprint('Abort restart.')
             return return_code
 
         return start_jail(self._name)
@@ -2213,9 +2248,9 @@ class Jail:
             json_data = subprocess.run(machinectl, capture_output=True, text=True)
             running_machines = json.loads(json_data.stdout.strip())
         except subprocess.CalledProcessError as e:
-            eprint(f'Failed to get list of jails: {e}')
+            Message.eprint(f'Failed to get list of jails: {e}')
         except json.JSONDecodeError as e:
-            eprint(f'Error parsing JSON: {e}')
+            Message.eprint(f'Error parsing JSON: {e}')
 
         # Index the machines that are running by their name because only
         # systemd-nspawn machines should be stored
@@ -2318,54 +2353,27 @@ class Jail:
         return systemd_run.returncode if is_return_code else systemd_run
 
 
-# FIXME: Create a Message class and move this there
-def eprint(*args, **kwargs):
-    """
-    Print to stderr.
-    """
-    print(*args, file=sys.stderr, **kwargs)
-
-
-# FIXME: Create a Message class and move this there
-def dprint(message, is_error=False):
-    message = dedent(message)
-
-    if is_error:
-        eprint(message)
-        return
-
-    print(message)
-
-
-# FIXME: Create a Message class and move this there
-def fail(*args, **kwargs):
-    """
-    Print to stderr and exit.
-    """
-    eprint(*args, **kwargs)
-    sys.exit(1)
-
-
-# FIXME: Create a Intel class and move this there
+# FIXME: Create a GPU class and move this there
 def intel_fail(error_msg):
     """
     Print custom Intel error to stderr and exit.
     """
     extra_msg = 'disable the "gpu_passthrough_intel" setting if the problem persists'
 
-    fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
+    Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
 
 
-# FIXME: Create a NVIDIA class and move this there
+# FIXME: Create a GPU class and move this there
 def nvidia_fail(error_msg):
     """
     Print custom NVIDIA error to stderr and exit.
     """
     extra_msg = 'disable the "gpu_passthrough_nvidia" setting if the problem persists'
 
-    fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
+    Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
 
 
+# FIXME: Create a GPU class and move this there
 def test_intel_driver():
     """
     Runs "intel_gpu_frequency" to test the Intel driver, to make sure
@@ -2474,11 +2482,11 @@ def test_nvidia_gpu_exists():
     lspci = subprocess.run(lspci, shell=True, capture_output=True)
 
     if not lspci.stdout.decode().strip():
-        eprint('No NVIDIA GPU detected')
+        Message.eprint('No NVIDIA GPU detected')
         return False
 
     if lspci.stderr:
-        eprint(lspci.stderr.decode())
+        Message.eprint(lspci.stderr.decode())
         return False
 
     return True
@@ -2928,7 +2936,7 @@ def restart_jail(jail_name):
     return Jail(jail_name).restart()
 
 
-# FIXME: Create Download class and move this there
+# FIXME: Create Downloader class and move this there
 def validate_sha256(file_path, digest):
     """
     Validates if a file matches a sha256 digest.
@@ -2949,23 +2957,6 @@ def list_images(cloud):
     Returns the list of available LXC images to use to create a Jail.
     """
     return Jail().get_lxc_images(is_cloud_variant=cloud)
-
-
-# FIXME: Create a Message class and move this there
-def agree(question, default=None):
-    """
-    Ask user a yes/no question.
-    """
-    hint = '[Y/n]' if default == 'y' else '[y/n]'
-    hint = '[y/N]' if default == 'n' else hint
-
-    while True:
-        user_input = input(f'{GREEN}{question} {hint}{NORMAL} ') or default
-
-        if user_input.lower() in ['y', 'n']:
-            return user_input.lower() == 'y'
-
-        eprint('Invalid input. Please type "y" for yes or "n" for no and press enter.')
 
 
 def create_jail(**create_options):
@@ -3341,7 +3332,7 @@ def run_command(parser):
         # Parse args and show error for unknown args
         parser.parse_args(args_to_parse)
 
-        if agree('Create a new jail?', 'y'):
+        if Message.confirm('Create a new jail?', 'y'):
             print()
             sys.exit(Jail().create())
 
@@ -3377,14 +3368,14 @@ def run_command(parser):
 
 def main():
     if SCRIPT_PATH.stat().st_uid != 0:
-        fail(f'This script should be owned by the root user... Fix it manually with: `chown root {SCRIPT_PATH}`.')
+        Message.fail(f'This script should be owned by the root user... Fix it manually with: `chown root {SCRIPT_PATH}`.')
 
     parser = init_parser()
     commands = init_commands(parser)
 
     if os.getuid() != 0:
         parser.print_help()
-        fail('Run this script as root...')
+        Message.fail('Run this script as root...')
 
     # Set appropriate permissions (if not already set) for this file,
     # since it's executed as root
