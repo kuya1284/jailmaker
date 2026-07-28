@@ -1387,6 +1387,7 @@ class Jail:
             return []
 
 
+# FIXME: Move this to Jailmaker or create LXC class
     @staticmethod
     def get_lxc_images(
         jail_name=None,
@@ -2516,8 +2517,7 @@ class Jail:
             self._cleanup()
             raise error
 
-# FIXME: Refactor
-        return start_jail(self._name) if is_start_now else 0
+        return self.start() if is_start_now else 0
 
 
     def show_status(self, args):
@@ -2620,7 +2620,7 @@ class Jail:
 
         print()
         self._set_system_path()
-        return_code = stop_jail(self._name)
+        return_code = self.stop()
 
         if return_code != 0:
             return return_code
@@ -2797,6 +2797,7 @@ class Jail:
         return self._return_code
 
 
+# FIXME: Move this to Jailmaker
     def startup(self):
         """
         Start all Jails that are configured with the startup flag.
@@ -2842,15 +2843,16 @@ class Jail:
         """
         Restart Jail with given name.
         """
-        return_code = stop_jail(self._name)
+        return_code = self.stop()
 
         if return_code != 0:
             Message.eprint('Abort restart.')
             return return_code
 
-        return start_jail(self._name)
+        return self.start()
 
 
+# FIXME: Move this to Jailmaker
     def list(self):
         """
         List all available and running Jail.
@@ -2998,187 +3000,20 @@ class Jail:
         return systemd_run.returncode if is_return_code else systemd_run
 
 
-def nvidia_proprietary_driver_install_or_uninstall(**driver_options):
-    return GPU().install_or_uninstall_nvidia_proprietary_driver(**driver_options)
-
-
-def exec_jail(jail_name, cmd, is_return_code=True):
-    """
-    Executes a command in the Jail with given name.
-    """
-    return Jail(jail_name).exec(cmd, is_return_code)
-
-
-def status_jail(jail_name, args):
-    """
-    Shows the status of the systemd service wrapping the Jail with the
-    given name.
-    """
-    return Jail(jail_name).show_status(args)
-
-
-def log_jail(jail_name, args):
-    """
-    Shows the log file of the Jail with given name.
-    """
-    return Jail(jail_name).show_log(args)
-
-
-def shell_jail(args):
-    """
-    Opens a shell in the Jail with given name.
-    """
-    return Jail().shell(args)
-
-
-def start_jail(jail_name):
-    """
-    Starts Jail with given name.
-    """
-    return Jail(jail_name).start()
-
-
-def restart_jail(jail_name):
-    """
-    Restart Jail with given name.
-    """
-    return Jail(jail_name).restart()
-
-
-def list_images(cloud):
-    """
-    Returns the list of available LXC images to use to create a Jail.
-    """
-    return Jail().get_lxc_images(is_cloud_variant=cloud)
-
-
-def create_jail(**create_options):
-    """
-    Creates a new Jail.
-    """
-    return Jail().create(**create_options)
-
-
-def edit_jail(jail_name):
-    """
-    Edit Jail with given name.
-    """
-    return Jail(jail_name).edit()
-
-
-def stop_jail(jail_name):
-    """
-    Stop Jail with given name and wait until stopped.
-    """
-    return Jail(jail_name).stop()
-
-
-def remove_jail(jail_name):
-    """
-    Remove Jail with given name.
-    """
-    return Jail(jail_name).remove()
-
-
-def list_jails():
-    """
-    List all available and running Jails.
-    """
-    return Jail().list()
-
-
-def startup_jails():
-    """
-    Start all Jails that are configured with the startup flag.
-    """
-    return Jail().startup()
-
-
-# FIXME: Create Command class and move this there
-def split_at_string(lst, string):
-    try:
-        index = lst.index(string)
-        return lst[:index], lst[index + 1 :]
-    except ValueError:
-        return lst, []
-
-# FIXME: Create Command class and move this there
-def init_parser():
-    parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER, allow_abbrev=False)
-    parser.add_argument('--version', action='version', version=__version__)
-
-    return parser
-
-# FIXME: Create Command class and move this there
-def add_parser(subparser, **kwargs):
-    # Always add help except for when explicitly disabled
-    is_add_help = kwargs.get('add_help', True)
-
-    # Commands having additional arguments after the Jail name
-    is_split_args = kwargs.pop('split_args', False)
-
-    # Additional positional arguments
-    options_or_positional_args = kwargs.pop('options_or_positional_args', [])
-
-    # Never add help with the built-in add_help because it'll be added
-    # below as needed
-    kwargs['add_help'] = False
-
-    kwargs['epilog'] = DISCLAIMER
-    kwargs['exit_on_error'] = False
-
-    func = kwargs.pop('func')
-    parser = subparser.add_parser(**kwargs)
-    parser.set_defaults(func=func)
-
-    parser.set_defaults(is_split_args=is_split_args)
-
-    if is_add_help:
-        parser.add_argument(
-            '-h',
-            '--help',
-            help='Show this help message and exit',
-            action='store_true'
-        )
-
-    for params in options_or_positional_args:
-        name_or_flags = params.pop('name_or_flags')
-
-        if isinstance(name_or_flags, list):
-            parser.add_argument(*name_or_flags, **params)
-            continue
-
-        parser.add_argument(name_or_flags, **params)
-
-    # Setting the add_help after the parser has been created with
-    # add_parser() has no effect, but it allows a lookup if this parser
-    # has a help message available
-    parser.add_help = is_add_help
-
-    return parser
-
-# FIXME: Create Command class and move this there
-def init_commands(parser):
-    subparsers = parser.add_subparsers(
-        title='commands',
-        dest='command',
-        metavar='',
-        parser_class=CustomSubParser
-    )
-
-    jail_name_help = {
+class Jailmaker:
+    JAIL_NAME_HELP = {
         'name_or_flags': 'jail_name',
-        'help': 'Name of the jail'
+        'help': 'Name of the Jail'
     }
 
-    command_definitions = [
+    COMMANDS = [
         {
             'name': 'create',
-            'help': 'Create a new jail',
-            'func': create_jail,
+            'help': 'Create a new Jail',
+            'func': Jail().create,
             'split_args': True,
             'options_or_positional_args': [
-                jail_name_help | {'nargs': '?'},
+                JAIL_NAME_HELP | {'nargs': '?'},
                 {
                     'name_or_flags': '--cloud',
                     'help': 'Install cloud variant of the Linux distribution; allows the Jail to be provisioned using cloud-init; requires --distro and --release',
@@ -3240,16 +3075,16 @@ def init_commands(parser):
         {
             'name': 'edit',
             'help': f'Edit Jail config with "{System.get_text_editor()}" text editor',
-            'func': edit_jail,
-            'options_or_positional_args': [jail_name_help.copy()],
+            'func': lambda jail_name: Jail(jail_name).edit(),
+            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
         },
         {
             'name': 'exec',
             'help': 'Execute a command in the Jail',
-            'func': exec_jail,
+            'func': lambda jail_name, cmd, is_return_code=True: Jail(jail_name).exec(cmd, is_return_code),
             'split_args': True,
             'options_or_positional_args': [
-                jail_name_help.copy(),
+                JAIL_NAME_HELP.copy(),
                 {
                     'name_or_flags': 'cmd',
                     'help': 'Command to execute',
@@ -3260,7 +3095,7 @@ def init_commands(parser):
         {
             'name': 'images',
             'help': 'List available images to create Jails from',
-            'func': list_images,
+            'func': lambda cloud: Jail().get_lxc_images(is_cloud_variant=cloud),
             'options_or_positional_args': [
                 {
                     'name_or_flags': '--cloud',
@@ -3272,15 +3107,15 @@ def init_commands(parser):
         {
             'name': 'list',
             'help': 'List Jails',
-            'func': list_jails,
+            'func': Jail().list,
         },
         {
             'name': 'log',
             'help': 'Show Jail log',
-            'func': log_jail,
+            'func': lambda jail_name, args: Jail(jail_name).show_log(args),
             'split_args': True,
             'options_or_positional_args': [
-                jail_name_help.copy(),
+                JAIL_NAME_HELP.copy(),
                 {
                     'name_or_flags': 'args',
                     'help': 'Args to pass to journalctl',
@@ -3291,7 +3126,7 @@ def init_commands(parser):
         {
             'name': 'nvidia',
             'help': 'Install or uninstall NVIDIA Proprietary driver on host (TrueNAS Goldeye or newer only)',
-            'func': nvidia_proprietary_driver_install_or_uninstall,
+            'func': GPU().install_or_uninstall_nvidia_proprietary_driver,
             'options_or_positional_args': [
                 {
                     'name_or_flags': '--action',
@@ -3304,19 +3139,19 @@ def init_commands(parser):
         {
             'name': 'remove',
             'help': 'Remove a Jail',
-            'func': remove_jail,
-            'options_or_positional_args': [jail_name_help.copy()],
+            'func': lambda jail_name: Jail(jail_name).remove(),
+            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
         },
         {
             'name': 'restart',
             'help': 'Restart a running Jail',
-            'func': restart_jail,
-            'options_or_positional_args': [jail_name_help.copy()],
+            'func': lambda jail_name: Jail(jail_name).restart(),
+            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
         },
         {
             'name': 'shell',
             'help': 'Open a shell in running Jail (alias for machinectl shell)',
-            'func': shell_jail,
+            'func': Jail().shell,
             'add_help': False,
             'options_or_positional_args': [
                 {
@@ -3329,21 +3164,22 @@ def init_commands(parser):
         {
             'name': 'start',
             'help': 'Start a Jail',
-            'func': start_jail,
-            'options_or_positional_args': [jail_name_help.copy()],
+            'func': lambda jail_name: Jail(jail_name).start(),
+            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
         },
+# FIXME: Refactor... move Jail.startup() to Jailmaker
         {
             'name': 'startup',
             'help': 'Start selected Jails',
-            'func': startup_jails,
+            'func': Jail().startup,
         },
         {
             'name': 'status',
             'help': 'Show Jail status',
-            'func': status_jail,
+            'func': lambda jail_name, args: Jail(jail_name).show_status(args),
             'split_args': True,
             'options_or_positional_args': [
-                jail_name_help.copy(),
+                JAIL_NAME_HELP.copy(),
                 {
                     'name_or_flags': 'args',
                     'help': 'Args to pass to systemctl',
@@ -3354,137 +3190,212 @@ def init_commands(parser):
         {
             'name': 'stop',
             'help': 'Stop a running Jail',
-            'func': stop_jail,
-            'options_or_positional_args': [jail_name_help.copy()],
+            'func': lambda jail_name: Jail(jail_name).stop(),
+            'options_or_positional_args': [JAIL_NAME_HELP.copy()],
         },
     ]
 
-    commands = {}
+    def __init__(self):
+        self._parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER, allow_abbrev=False)
+        self._parser.add_argument('--version', action='version', version=__version__)
 
-    for definition in command_definitions:
-        command = definition.get('name')
-        commands[command] = add_parser(subparsers, **definition)
+        subparser = self._parser.add_subparsers(
+            title='commands',
+            dest='command',
+            metavar='',
+            parser_class=CustomSubParser
+        )
 
-    return commands
+        self._commands = {}
 
-# FIXME: Create Command class and move this there
-def show_help_when_needed(parser, commands):
-    # Ignore all args after the first '--'
-    args_to_parse = split_at_string(sys.argv[1:], '--')[0]
+        for definition in self.COMMANDS:
+            command = definition.get('name')
+            self._commands[command] = self._add_parser(subparser, **definition)
 
-    # Check for help
-    if not any(item in args_to_parse for item in ['-h', '--help']):
-        return
 
-    # More than Likely the help output needs to be shown...
-    try:
-        args = vars(parser.parse_known_args(args_to_parse)[0])
+    @staticmethod
+    def _split_at_string(args_list, string):
+        try:
+            index = args_list.index(string)
+            return args_list[:index], args_list[index + 1 :]
+        except ValueError:
+            return args_list, []
 
-        # Exit if a subparser wasn't invoked: jlmkr.py --help
-        if args.get('help'):
-            is_print_help = True
-            command = args.get('command')
-            jail_name = args.get('jail_name')
-            is_split_args = args.get('is_split_args', False)
+    @staticmethod
+    def _add_parser(subparser, **kwargs):
+        # Always add help except for when explicitly disabled
+        is_add_help = kwargs.get('add_help', True)
 
-            # Edge case for some commands
-            if is_split_args and jail_name:
-                # Ignore all args after the Jail name
-                args_to_parse = split_at_string(args_to_parse, jail_name)[0]
+        # Commands having additional arguments after the Jail name
+        is_split_args = kwargs.pop('split_args', False)
 
-                # Add back the jail_name as it may be a required
-                # positional to avoid the except clause below
-                args_to_parse += [jail_name]
+        # Additional positional arguments
+        options_or_positional_args = kwargs.pop('options_or_positional_args', [])
 
-                # Parse one more time...
-                args = vars(parser.parse_known_args(args_to_parse)[0])
+        # Never add help with the built-in add_help because it'll be
+        # added below as needed
+        kwargs['add_help'] = False
 
-                # then check if help is still in the remaining args
-                is_print_help = args.get('help')
+        kwargs['epilog'] = DISCLAIMER
+        kwargs['exit_on_error'] = False
 
-            if is_print_help:
-                commands[command].print_help()
+        func = kwargs.pop('func')
+        parser = subparser.add_parser(**kwargs)
+        parser.set_defaults(func=func)
+
+        parser.set_defaults(is_split_args=is_split_args)
+
+        if is_add_help:
+            parser.add_argument(
+                '-h',
+                '--help',
+                help='Show this help message and exit',
+                action='store_true'
+            )
+
+        for params in options_or_positional_args:
+            name_or_flags = params.pop('name_or_flags')
+
+            if isinstance(name_or_flags, list):
+                parser.add_argument(*name_or_flags, **params)
+                continue
+
+            parser.add_argument(name_or_flags, **params)
+
+        # Setting the add_help after the parser has been created with
+        # _add_parser() has no effect, but it allows a lookup if this
+        # parser has a help message available
+        parser.add_help = is_add_help
+
+        return parser
+
+
+    def show_help(self):
+        self._parser.print_help()
+
+
+    def show_help_on_misuse(self):
+        # Ignore all args after the first '--'
+        args_to_parse = self._split_at_string(sys.argv[1:], '--')[0]
+
+        # Check for help
+        if not any(item in args_to_parse for item in ['-h', '--help']):
+            return
+
+        # More than Likely the help output needs to be shown...
+        try:
+            args = vars(self._parser.parse_known_args(args_to_parse)[0])
+
+            # Exit if a subparser wasn't invoked: jlmkr.py --help
+            if args.get('help'):
+                is_print_help = True
+                command = args.get('command')
+                jail_name = args.get('jail_name')
+                is_split_args = args.get('is_split_args', False)
+
+                # Edge case for some commands
+                if is_split_args and jail_name:
+                    # Ignore all args after the Jail name
+                    args_to_parse = self._split_at_string(args_to_parse, jail_name)[0]
+
+                    # Add back the jail_name as it may be a required
+                    # positional to avoid the except clause below
+                    args_to_parse += [jail_name]
+
+                    # Parse one more time...
+                    args = vars(self._parser.parse_known_args(args_to_parse)[0])
+
+                    # then check if help is still in the remaining args
+                    is_print_help = args.get('help')
+
+                if is_print_help:
+                    self._commands[command].print_help()
+                    sys.exit()
+        except ExceptionWithParser as e:
+            # Print help output on error, e.g. due to:
+            # "error: the following arguments are required"
+            if e.parser.add_help:
+                e.parser.print_help()
                 sys.exit()
-    except ExceptionWithParser as e:
-        # Print help output on error, e.g. due to:
-        # "error: the following arguments are required"
-        if e.parser.add_help:
-            e.parser.print_help()
+
+
+    def run(self):
+        # Exit on parse errors (e.g. missing positional args)
+        for command in self._commands:
+            self._commands[command].exit_on_error = True
+
+        # Parse to find command and function and ignore unknown args,
+        # which may be present, such as args intended to pass through to
+        # systemd-run
+        args = vars(self._parser.parse_known_args()[0])
+        command = args.pop('command', None)
+        jail_name = args.get('jail_name')
+        is_split_args = args.get('is_split_args', False)
+
+        # Start over with original args
+        args_to_parse = sys.argv[1:]
+
+        if not command:
+            # Parse args and show error for unknown args
+            self._parser.parse_args(args_to_parse)
+
+            if Message.confirm('Create a new Jail?', 'y'):
+                print()
+                sys.exit(Jail().create())
+
+            self._parser.print_help()
             sys.exit()
 
-# FIXME: Create Command class and move this there
-def run_command(parser):
-    # Parse to find command and function and ignore unknown args, which
-    # may be present, such as args intended to pass through to
-    # systemd-run
-    args = vars(parser.parse_known_args()[0])
-    command = args.pop('command', None)
-    jail_name = args.get('jail_name')
-    is_split_args = args.get('is_split_args', False)
+        if command == 'shell':
+            # Pass anything after the "shell" command to machinectl
+            _, shell_args = self._split_at_string(args_to_parse, command)
+            sys.exit(args['func'](shell_args))
 
-    # Start over with original args
-    args_to_parse = sys.argv[1:]
+        if is_split_args and jail_name:
+            jlmkr_args, remaining_args = self._split_at_string(args_to_parse, jail_name)
 
-    if not command:
-        # Parse args and show error for unknown args
-        parser.parse_args(args_to_parse)
+            if remaining_args and remaining_args[0] != '--':
+                # Add '--' after the Jail name to ensure further args
+                #
+                # Example:
+                # --help or --version, are captured as
+                # systemd_nspawn_user_args
+                args_to_parse = jlmkr_args + [jail_name, '--'] + remaining_args
 
-        if Message.confirm('Create a new Jail?', 'y'):
-            print()
-            sys.exit(Jail().create())
+        # Parse args again, but show error for unknown args
+        args = vars(self._parser.parse_args(args_to_parse))
 
-        parser.print_help()
-        sys.exit()
+        # Clean the args
+        args.pop('help')
+        args.pop('command', None)
+        args.pop('is_split_args', None)
+        func = args.pop('func')
 
-    if command == 'shell':
-        # Pass anything after the "shell" command to machinectl
-        _, shell_args = split_at_string(args_to_parse, command)
-        sys.exit(args['func'](shell_args))
-
-    if is_split_args and jail_name:
-        jlmkr_args, remaining_args = split_at_string(args_to_parse, jail_name)
-
-        if remaining_args and remaining_args[0] != '--':
-            # Add '--' after the Jail name to ensure further args
-            #
-            # Example:
-            # --help or --version, are captured as systemd_nspawn_user_args
-            args_to_parse = jlmkr_args + [jail_name, '--'] + remaining_args
-
-    # Parse args again, but show error for unknown args
-    args = vars(parser.parse_args(args_to_parse))
-
-    # Clean the args
-    args.pop('help')
-    args.pop('command', None)
-    args.pop('is_split_args', None)
-    func = args.pop('func')
-
-    sys.exit(func(**args))
+        sys.exit(func(**args))
 
 
 def main():
     if SCRIPT_PATH.stat().st_uid != 0:
-        Message.fail(f'This script should be owned by the root user... Fix it manually with: `chown root {SCRIPT_PATH}`.')
+        Message.fail(dedent(
+            f"""
+            {RED}Script must be owned by root... 
+            
+            {YELLOW}Fix it manually with: `sudo chown root {SCRIPT_PATH}{NORMAL}`.
+            """
+        ))
 
-    parser = init_parser()
-    commands = init_commands(parser)
+    jailmaker = Jailmaker()
 
     if os.getuid() != 0:
-        parser.print_help()
-        Message.fail('Run this script as root...')
+        jailmaker.show_help()
+        Message.fail(f'{RED}Jailmaker script must be run as root.{NORMAL}')
 
     # Set appropriate permissions (if not already set) for this file,
     # since it's executed as root
     SCRIPT_PATH.chmod(0o760)
 
-    show_help_when_needed(parser, commands)
-
-    # Exit on parse errors (e.g. missing positional args)
-    for command in commands:
-        commands[command].exit_on_error = True
-
-    run_command(parser)
+    jailmaker.show_help_on_misuse()
+    jailmaker.run()
 
 
 if __name__ == '__main__':
