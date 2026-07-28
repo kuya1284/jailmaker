@@ -410,6 +410,20 @@ class KeyValueParser(configparser.ConfigParser):
         fp.write(''.join(lines).rstrip())
 
 
+    def init_defaults(self):
+        # Read default config to fall back to default values for keys
+        # not found in the jail_config_path file
+        self.read_default_string(DEFAULT_CONFIG)
+
+
+    def parse_config_file(self, jail_config_path):
+        try:
+            with jail_config_path.open('r') as fp:
+                self.my_read_file(fp)
+        except FileNotFoundError:
+            Message.eprint(f'Unable to find config file: {jail_config_path}')
+
+
     def my_set(self, option, value):
         """
         Sets value for specified option key.
@@ -578,6 +592,26 @@ class System:
             GPU.nvidia_fail('Failed to determine TrueNAS version')
 
         return os_version
+
+
+    @staticmethod
+    def get_jail_os_info(jail_name):
+        os_info = {}
+
+        with Chroot(System.get_jail_rootfs_path(jail_name)):
+            # Use chroot to correctly resolve os-release symlink (for
+            # NixOS)
+            for os_release in ['/etc/os-release', '/usr/lib/os-release']:
+                try:
+                    os_release = Path(os_release).read_text('utf-8')
+                    os_release = csv.reader(os_release.splitlines(), delimiter='=')
+                    os_info = dict(os_release)
+                    break
+                except (OSError, FileNotFoundError, PermissionError, UnicodeDecodeError):
+                    # Ignore failure and just continue
+                    pass
+
+        return os_info
 
 
     @staticmethod
@@ -1389,26 +1423,6 @@ class Jail:
 
 
     @staticmethod
-    def _get_jail_os_info(jail_name):
-        os_info = {}
-
-        with Chroot(System.get_jail_rootfs_path(jail_name)):
-            # Use chroot to correctly resolve os-release symlink (for
-            # NixOS)
-            for os_release in ['/etc/os-release', '/usr/lib/os-release']:
-                try:
-                    os_release = Path(os_release).read_text('utf-8')
-                    os_release = csv.reader(os_release.splitlines(), delimiter='=')
-                    os_info = dict(os_release)
-                    break
-                except (OSError, FileNotFoundError, PermissionError, UnicodeDecodeError):
-                    # Ignore failure and just continue
-                    pass
-
-        return os_info
-
-
-    @staticmethod
     def _is_name_available(name, warn=True):
         """
         Confirms if a Jail name is available for use.
@@ -1450,14 +1464,6 @@ class Jail:
         )
 
         return False
-
-
-    @staticmethod
-    def _get_all_names():
-        try:
-            return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
-        except FileNotFoundError:
-            return []
 
 
     def _is_running(self):
@@ -1633,20 +1639,7 @@ class Jail:
 
     def _init_config(self):
         self._config = KeyValueParser()
-
-        # Read default config to fall back to default values for keys
-        # not found in the jail_config_path file
-        self._config.read_default_string(DEFAULT_CONFIG)
-
-
-    def _parse_config_file(self, jail_config_path):
-        self._init_config()
-
-        try:
-            with jail_config_path.open('r') as fp:
-                self._config.my_read_file(fp)
-        except FileNotFoundError:
-            Message.eprint(f'Unable to find config file: {jail_config_path}')
+        self._config.init_defaults()
 
 
     def _passthrough_intel(self, systemd_nspawn_extra_args):
@@ -2366,7 +2359,7 @@ class Jail:
             with Chroot(self._rootfs_path):
                 system_name = Path('/sbin/init').resolve().name
 
-            os_id = self._get_jail_os_info(self._name).get('ID')
+            os_id = System.get_jail_os_info(self._name).get('ID')
 
             if system_name != 'systemd' and os_id and os_id != 'nixos':
                 Message.dprint(
@@ -2640,9 +2633,9 @@ class Jail:
 
         self._set_system_path()
         self._set_rootfs_path()
-        jail_config_path = System.get_jail_config_path(self._name)
+        self._init_config()
 
-        self._parse_config_file(jail_config_path)
+        self._config.parse_config_file(System.get_jail_config_path(self._name))
 
         if not self._config:
             Message.eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
@@ -2797,23 +2790,6 @@ class Jail:
         return self._return_code
 
 
-# FIXME: Move this to Jailmaker
-    def startup(self):
-        """
-        Start all Jails that are configured with the startup flag.
-        """
-        is_fail = False
-
-        for jail_name in self._get_all_names():
-            self._parse_config_file(System.get_jail_config_path(jail_name))
-
-# FIXME: Refactor start_jail()
-            if self._config and self._config.my_getboolean('startup') and start_jail(jail_name) != 0:
-                is_fail = True
-
-        return 1 if is_fail else 0
-
-
     def stop(self):
         """
         Stop Jail with given name and wait until stopped.
@@ -2850,113 +2826,6 @@ class Jail:
             return return_code
 
         return self.start()
-
-
-# FIXME: Move this to Jailmaker
-    def list(self):
-        """
-        List all available and running Jail.
-        """
-        def _print_table(header, list_of_objects, empty_value):
-            # Find max width for each column
-            widths = defaultdict(int)
-
-            for obj in list_of_objects:
-                for hdr in header:
-                    value = obj.get(hdr)
-
-                    if value is None:
-                        obj[hdr] = value = empty_value
-
-                    widths[hdr] = max(widths[hdr], len(str(value)), len(str(hdr)))
-
-            # Print header
-            print(UNDERLINE + ' '.join(hdr.upper().ljust(widths[hdr]) for hdr in header) + NORMAL)
-
-            # Print rows
-            for obj in list_of_objects:
-                print(' '.join(str(obj.get(hdr)).ljust(widths[hdr]) for hdr in header))
-
-
-        jails = {}
-        empty_value_indicator = '-'
-
-        jail_names = self._get_all_names()
-
-        if not jail_names:
-            print('No Jails.')
-            return 0
-
-        # Get all Jails that are actively running
-        running_machines = []
-
-        try:
-            machinectl = ['machinectl', 'list', '-o', 'json']
-            json_data = subprocess.run(machinectl, capture_output=True, text=True)
-            running_machines = json.loads(json_data.stdout.strip())
-        except subprocess.CalledProcessError as e:
-            Message.eprint(f'Failed to get list of Jails: {e}')
-        except json.JSONDecodeError as e:
-            Message.eprint(f'Error parsing JSON: {e}')
-
-        # Index the machines that are running by their name because only
-        # systemd-nspawn machines should be stored
-        running_machines = {
-            item['machine']: item for item in running_machines if item['service'] == 'systemd-nspawn'
-        }
-
-        for jail_name in jail_names:
-            jails[jail_name] = {'name': jail_name, 'running': False}
-            jail = jails[jail_name]
-
-            self._parse_config_file(System.get_jail_config_path(jail_name))
-
-            if self._config:
-                jail['startup'] = self._config.my_getboolean('startup')
-                jail['gpu_intel'] = self._config.my_getboolean('gpu_passthrough_intel')
-                jail['gpu_nvidia'] = self._config.my_getboolean('gpu_passthrough_nvidia')
-
-            if jail_name not in running_machines:
-                # Manually parse os-release
-                os_info = self._get_jail_os_info(jail_name)
-
-                jail['os'] = os_info.get('ID')
-                jail['version'] = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
-
-                continue
-
-            machine = running_machines[jail_name]
-
-            # Augment the dict with output from machinectl
-            jail['running'] = True
-            jail['os'] = machine['os'] or None
-            jail['version'] = machine['version'] or None
-            jail['addresses'] = empty_value_indicator
-
-            addresses = machine.get('addresses')
-
-            if not addresses:
-                continue
-
-            addresses = addresses.split('\n')
-            jail['addresses'] = addresses[0] + ('...' if len(addresses) > 1 else '')
-
-        _print_table(
-            [
-                'name',
-                'running',
-                'startup',
-                'gpu_intel',
-                'gpu_nvidia',
-                'os',
-                'version',
-                'addresses',
-            ],
-            sorted(jails.values(), key=lambda x: x['name']),
-            empty_value_indicator
-        )
-
-        return 0
 
 
 # FIXME: Refactor shell_jail to use split_args similar to status, then handle the Jail name
@@ -3006,194 +2875,195 @@ class Jailmaker:
         'help': 'Name of the Jail'
     }
 
-    _COMMANDS = [
-        {
-            'name': 'create',
-            'help': 'Create a new Jail',
-            'func': Jail().create,
-            'split_args': True,
-            'options_or_positional_args': [
-                _JAIL_NAME_HELP | {'nargs': '?'},
-                {
-                    'name_or_flags': '--cloud',
-                    'help': 'Install cloud variant of the Linux distribution; allows the Jail to be provisioned using cloud-init; requires --distro and --release',
-                    'type': int,
-                    'choices': [0, 1],
-                },
-                {
-                    'name_or_flags': '--distro',
-                    'help': 'Linux distribution to install; requires --release',
-                },
-                {
-                    'name_or_flags': '--release',
-                    'help': 'Codename or version of the Linux distribution to install; requires --distro',
-                },
-                {
-                    'name_or_flags': '--hostname',
-                    'help': "Custom internal Hostname inside the Jail; omitting will default to using the Jail's name",
-                },
-                {
-                    'name_or_flags': '--seccomp',
-                    'help': 'Toggle Secure Computing Mode (seccomp); disabling seccomp filtering improves performance at the expense of security',
-                    'type': int,
-                    'choices': [0, 1],
-                },
-                {
-                    'name_or_flags': '--startup',
-                    'help': f'Start this Jail when running: {SCRIPT_NAME} startup',
-                    'type': int,
-                    'choices': [0, 1],
-                },
-                {
-                    'name_or_flags': '--start',
-                    'help': 'Start Jail after create',
-                    'action': 'store_true',
-                },
-                {
-                    'name_or_flags': ['-c', '--config'],
-                    'help': 'Path to config file template or - for stdin',
-                },
-                {
-                    'name_or_flags': ['-gi', '--gpu_passthrough_intel'],
-                    'help': 'Enable or disable Intel GPU Passthrough',
-                    'type': int,
-                    'choices': [0, 1],
-                },
-                {
-                    'name_or_flags': ['-gn', '--gpu_passthrough_nvidia'],
-                    'help': 'Enable or disable NVIDIA GPU Passthrough',
-                    'type': int,
-                    'choices': [0, 1],
-                },
-                {
-                    'name_or_flags': 'systemd_nspawn_user_args',
-                    'help': 'Additional systemd-nspawn flags (Will be merged with systemd_nspawn_user_args in config template)',
-                    'nargs': '*',
-                },
-            ],
-        },
-        {
-            'name': 'edit',
-            'help': f'Edit Jail config with "{System.get_text_editor()}" text editor',
-            'func': lambda jail_name: Jail(jail_name).edit(),
-            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
-        },
-        {
-            'name': 'exec',
-            'help': 'Execute a command in the Jail',
-            'func': lambda jail_name, cmd, is_return_code=True: Jail(jail_name).exec(cmd, is_return_code),
-            'split_args': True,
-            'options_or_positional_args': [
-                _JAIL_NAME_HELP.copy(),
-                {
-                    'name_or_flags': 'cmd',
-                    'help': 'Command to execute',
-                    'nargs': '*',
-                },
-            ],
-        },
-        {
-            'name': 'images',
-            'help': 'List available images to create Jails from',
-            'func': lambda cloud: LXC.get_images(is_cloud_variant=cloud),
-            'options_or_positional_args': [
-                {
-                    'name_or_flags': '--cloud',
-                    'help': 'Display the the Linux distributions that support cloud-init',
-                    'action': 'store_true',
-                },
-            ]
-        },
-        {
-            'name': 'list',
-            'help': 'List Jails',
-            'func': Jail().list,
-        },
-        {
-            'name': 'log',
-            'help': 'Show Jail log',
-            'func': lambda jail_name, args: Jail(jail_name).show_log(args),
-            'split_args': True,
-            'options_or_positional_args': [
-                _JAIL_NAME_HELP.copy(),
-                {
-                    'name_or_flags': 'args',
-                    'help': 'Args to pass to journalctl',
-                    'nargs': '*',
-                },
-            ],
-        },
-        {
-            'name': 'nvidia',
-            'help': 'Install or uninstall NVIDIA Proprietary driver on host (TrueNAS Goldeye or newer only)',
-            'func': GPU.install_or_uninstall_nvidia_proprietary_driver,
-            'options_or_positional_args': [
-                {
-                    'name_or_flags': '--action',
-                    'help': 'Install or uninstall',
-                    'choices': ['install', 'uninstall'],
-                    'required': True,
-                },
-            ],
-        },
-        {
-            'name': 'remove',
-            'help': 'Remove a Jail',
-            'func': lambda jail_name: Jail(jail_name).remove(),
-            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
-        },
-        {
-            'name': 'restart',
-            'help': 'Restart a running Jail',
-            'func': lambda jail_name: Jail(jail_name).restart(),
-            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
-        },
-        {
-            'name': 'shell',
-            'help': 'Open a shell in running Jail (alias for machinectl shell)',
-            'func': Jail().shell,
-            'add_help': False,
-            'options_or_positional_args': [
-                {
-                    'name_or_flags': 'args',
-                    'help': 'Args to pass to machinectl shell',
-                    'nargs': '*',
-                },
-            ],
-        },
-        {
-            'name': 'start',
-            'help': 'Start a Jail',
-            'func': lambda jail_name: Jail(jail_name).start(),
-            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
-        },
-# FIXME: Refactor... move Jail.startup() to Jailmaker
-        {
-            'name': 'startup',
-            'help': 'Start selected Jails',
-            'func': Jail().startup,
-        },
-        {
-            'name': 'status',
-            'help': 'Show Jail status',
-            'func': lambda jail_name, args: Jail(jail_name).show_status(args),
-            'split_args': True,
-            'options_or_positional_args': [
-                _JAIL_NAME_HELP.copy(),
-                {
-                    'name_or_flags': 'args',
-                    'help': 'Args to pass to systemctl',
-                    'nargs': '*',
-                },
-            ],
-        },
-        {
-            'name': 'stop',
-            'help': 'Stop a running Jail',
-            'func': lambda jail_name: Jail(jail_name).stop(),
-            'options_or_positional_args': [_JAIL_NAME_HELP.copy()],
-        },
-    ]
+    @property
+    def _COMMANDS(self):
+        return [
+            {
+                'name': 'create',
+                'help': 'Create a new Jail',
+                'func': Jail().create,
+                'split_args': True,
+                'options_or_positional_args': [
+                    self._JAIL_NAME_HELP | {'nargs': '?'},
+                    {
+                        'name_or_flags': '--cloud',
+                        'help': 'Install cloud variant of the Linux distribution; allows the Jail to be provisioned using cloud-init; requires --distro and --release',
+                        'type': int,
+                        'choices': [0, 1],
+                    },
+                    {
+                        'name_or_flags': '--distro',
+                        'help': 'Linux distribution to install; requires --release',
+                    },
+                    {
+                        'name_or_flags': '--release',
+                        'help': 'Codename or version of the Linux distribution to install; requires --distro',
+                    },
+                    {
+                        'name_or_flags': '--hostname',
+                        'help': "Custom internal Hostname inside the Jail; omitting will default to using the Jail's name",
+                    },
+                    {
+                        'name_or_flags': '--seccomp',
+                        'help': 'Toggle Secure Computing Mode (seccomp); disabling seccomp filtering improves performance at the expense of security',
+                        'type': int,
+                        'choices': [0, 1],
+                    },
+                    {
+                        'name_or_flags': '--startup',
+                        'help': f'Start this Jail when running: {SCRIPT_NAME} startup',
+                        'type': int,
+                        'choices': [0, 1],
+                    },
+                    {
+                        'name_or_flags': '--start',
+                        'help': 'Start Jail after create',
+                        'action': 'store_true',
+                    },
+                    {
+                        'name_or_flags': ['-c', '--config'],
+                        'help': 'Path to config file template or - for stdin',
+                    },
+                    {
+                        'name_or_flags': ['-gi', '--gpu_passthrough_intel'],
+                        'help': 'Enable or disable Intel GPU Passthrough',
+                        'type': int,
+                        'choices': [0, 1],
+                    },
+                    {
+                        'name_or_flags': ['-gn', '--gpu_passthrough_nvidia'],
+                        'help': 'Enable or disable NVIDIA GPU Passthrough',
+                        'type': int,
+                        'choices': [0, 1],
+                    },
+                    {
+                        'name_or_flags': 'systemd_nspawn_user_args',
+                        'help': 'Additional systemd-nspawn flags (Will be merged with systemd_nspawn_user_args in config template)',
+                        'nargs': '*',
+                    },
+                ],
+            },
+            {
+                'name': 'edit',
+                'help': f'Edit Jail config with "{System.get_text_editor()}" text editor',
+                'func': lambda jail_name: Jail(jail_name).edit(),
+                'options_or_positional_args': [self._JAIL_NAME_HELP.copy()],
+            },
+            {
+                'name': 'exec',
+                'help': 'Execute a command in the Jail',
+                'func': lambda jail_name, cmd, is_return_code=True: Jail(jail_name).exec(cmd, is_return_code),
+                'split_args': True,
+                'options_or_positional_args': [
+                    self._JAIL_NAME_HELP.copy(),
+                    {
+                        'name_or_flags': 'cmd',
+                        'help': 'Command to execute',
+                        'nargs': '*',
+                    },
+                ],
+            },
+            {
+                'name': 'images',
+                'help': 'List available images to create Jails from',
+                'func': lambda cloud: LXC.get_images(is_cloud_variant=cloud),
+                'options_or_positional_args': [
+                    {
+                        'name_or_flags': '--cloud',
+                        'help': 'Display the the Linux distributions that support cloud-init',
+                        'action': 'store_true',
+                    },
+                ]
+            },
+            {
+                'name': 'list',
+                'help': 'List Jails',
+                'func': self.get_jails,
+            },
+            {
+                'name': 'log',
+                'help': 'Show Jail log',
+                'func': lambda jail_name, args: Jail(jail_name).show_log(args),
+                'split_args': True,
+                'options_or_positional_args': [
+                    self._JAIL_NAME_HELP.copy(),
+                    {
+                        'name_or_flags': 'args',
+                        'help': 'Args to pass to journalctl',
+                        'nargs': '*',
+                    },
+                ],
+            },
+            {
+                'name': 'nvidia',
+                'help': 'Install or uninstall NVIDIA Proprietary driver on host (TrueNAS Goldeye or newer only)',
+                'func': GPU.install_or_uninstall_nvidia_proprietary_driver,
+                'options_or_positional_args': [
+                    {
+                        'name_or_flags': '--action',
+                        'help': 'Install or uninstall',
+                        'choices': ['install', 'uninstall'],
+                        'required': True,
+                    },
+                ],
+            },
+            {
+                'name': 'remove',
+                'help': 'Remove a Jail',
+                'func': lambda jail_name: Jail(jail_name).remove(),
+                'options_or_positional_args': [self._JAIL_NAME_HELP.copy()],
+            },
+            {
+                'name': 'restart',
+                'help': 'Restart a running Jail',
+                'func': lambda jail_name: Jail(jail_name).restart(),
+                'options_or_positional_args': [self._JAIL_NAME_HELP.copy()],
+            },
+            {
+                'name': 'shell',
+                'help': 'Open a shell in running Jail (alias for machinectl shell)',
+                'func': Jail().shell,
+                'add_help': False,
+                'options_or_positional_args': [
+                    {
+                        'name_or_flags': 'args',
+                        'help': 'Args to pass to machinectl shell',
+                        'nargs': '*',
+                    },
+                ],
+            },
+            {
+                'name': 'start',
+                'help': 'Start a Jail',
+                'func': lambda jail_name: Jail(jail_name).start(),
+                'options_or_positional_args': [self._JAIL_NAME_HELP.copy()],
+            },
+            {
+                'name': 'startup',
+                'help': 'Start selected Jails',
+                'func': self.startup,
+            },
+            {
+                'name': 'status',
+                'help': 'Show Jail status',
+                'func': lambda jail_name, args: Jail(jail_name).show_status(args),
+                'split_args': True,
+                'options_or_positional_args': [
+                    self._JAIL_NAME_HELP.copy(),
+                    {
+                        'name_or_flags': 'args',
+                        'help': 'Args to pass to systemctl',
+                        'nargs': '*',
+                    },
+                ],
+            },
+            {
+                'name': 'stop',
+                'help': 'Stop a running Jail',
+                'func': lambda jail_name: Jail(jail_name).stop(),
+                'options_or_positional_args': [self._JAIL_NAME_HELP.copy()],
+            },
+        ]
 
     def __init__(self):
         self._parser = argparse.ArgumentParser(
@@ -3275,6 +3145,22 @@ class Jailmaker:
         return parser
 
 
+    @staticmethod
+    def _init_config():
+        config = KeyValueParser()
+        config.init_defaults()
+
+        return config
+
+
+    @staticmethod
+    def _get_all_names():
+        try:
+            return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
+        except FileNotFoundError:
+            return []
+
+
     def show_help(self):
         self._parser.print_help()
 
@@ -3322,6 +3208,129 @@ class Jailmaker:
             if e.parser.add_help:
                 e.parser.print_help()
                 sys.exit()
+
+
+    def get_jails(self):
+        """
+        List all available and running Jail.
+        """
+        def _print_table(header, list_of_objects, empty_value):
+            # Find max width for each column
+            widths = defaultdict(int)
+
+            for obj in list_of_objects:
+                for hdr in header:
+                    value = obj.get(hdr)
+
+                    if value is None:
+                        obj[hdr] = value = empty_value
+
+                    widths[hdr] = max(widths[hdr], len(str(value)), len(str(hdr)))
+
+            # Print header
+            print(UNDERLINE + ' '.join(hdr.upper().ljust(widths[hdr]) for hdr in header) + NORMAL)
+
+            # Print rows
+            for obj in list_of_objects:
+                print(' '.join(str(obj.get(hdr)).ljust(widths[hdr]) for hdr in header))
+
+
+        jails = {}
+        empty_value_indicator = '-'
+
+        jail_names = self._get_all_names()
+
+        if not jail_names:
+            print('No Jails.')
+            return 0
+
+        # Get all Jails that are actively running
+        running_machines = []
+
+        try:
+            machinectl = ['machinectl', 'list', '-o', 'json']
+            json_data = subprocess.run(machinectl, capture_output=True, text=True)
+            running_machines = json.loads(json_data.stdout.strip())
+        except subprocess.CalledProcessError as e:
+            Message.eprint(f'Failed to get list of Jails: {e}')
+        except json.JSONDecodeError as e:
+            Message.eprint(f'Error parsing JSON: {e}')
+
+        # Index the machines that are running by their name because only
+        # systemd-nspawn machines should be stored
+        running_machines = {
+            item['machine']: item for item in running_machines if item['service'] == 'systemd-nspawn'
+        }
+
+        for jail_name in jail_names:
+            jails[jail_name] = {'name': jail_name, 'running': False}
+            jail = jails[jail_name]
+
+            config = self._init_config()
+            config.parse_config_file(System.get_jail_config_path(jail_name))
+
+            if config:
+                jail['startup'] = config.my_getboolean('startup')
+                jail['gpu_intel'] = config.my_getboolean('gpu_passthrough_intel')
+                jail['gpu_nvidia'] = config.my_getboolean('gpu_passthrough_nvidia')
+
+            if jail_name not in running_machines:
+                # Manually parse os-release
+                os_info = System.get_jail_os_info(jail_name)
+
+                jail['os'] = os_info.get('ID')
+                jail['version'] = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
+
+                continue
+
+            machine = running_machines[jail_name]
+
+            # Augment the dict with output from machinectl
+            jail['running'] = True
+            jail['os'] = machine['os'] or None
+            jail['version'] = machine['version'] or None
+            jail['addresses'] = empty_value_indicator
+
+            addresses = machine.get('addresses')
+
+            if not addresses:
+                continue
+
+            addresses = addresses.split('\n')
+            jail['addresses'] = addresses[0] + ('...' if len(addresses) > 1 else '')
+
+        _print_table(
+            [
+                'name',
+                'running',
+                'startup',
+                'gpu_intel',
+                'gpu_nvidia',
+                'os',
+                'version',
+                'addresses',
+            ],
+            sorted(jails.values(), key=lambda x: x['name']),
+            empty_value_indicator
+        )
+
+        return 0
+
+
+    def startup(self):
+        """
+        Start all Jails that are configured with the startup flag.
+        """
+        is_fail = False
+
+        for jail_name in self._get_all_names():
+            config = self._init_config()
+            config.parse_config_file(System.get_jail_config_path(jail_name))
+
+            if config and config.my_getboolean('startup') and Jail(jail_name).start() != 0:
+                is_fail = True
+
+        return 1 if is_fail else 0
 
 
     def run(self):
