@@ -200,17 +200,13 @@ YELLOW = '\033[93m' if is_tty else ''
 UNDERLINE = '\033[4m' if is_tty else ''
 NORMAL = '\033[0m' if is_tty else ''
 
-# FIXME: Create Message.get_disclaimer()
-DISCLAIMER = f"""{YELLOW}{BOLD}{__disclaimer__}{NORMAL}"""
-
-# FIXME: Move to KeyValueParser
-# Used in parser getters to indicate the default behavior when a
-# specific option is not found, which is needed to ensure `None` as a
-# valid fallback value.
-_UNSET = object()
-
 
 class KeyValueParser(configparser.ConfigParser):
+    # Used in parser getters to indicate the default behavior when a
+    # specific option is not found, which is needed to ensure `None` as a
+    # valid fallback value.
+    _UNSET = object()
+
     """
     Simple comment preserving parser based on ConfigParser. Reads a file
     containing key/value pairs and/or comments. Values can span multiple
@@ -500,6 +496,8 @@ class Chroot:
 
 
 class Message:
+    DISCLAIMER = f"""{YELLOW}{BOLD}{__disclaimer__}{NORMAL}"""
+
     @staticmethod
     def eprint(*args, **kwargs):
         """
@@ -1935,7 +1933,6 @@ class Jail:
         Reads the config options from user inputs. The values read will
         replace the default options.
         """
-# FIXME: Test changes
         def _ask_for_hostname(hostname):
             while True:
                 prompt = 'Enter hostname for Jail (press ENTER or leave blank to use Jail name): '
@@ -2252,7 +2249,7 @@ class Jail:
         """
         Creates a new Jail.
         """
-        print(DISCLAIMER)
+        print(Message.DISCLAIMER)
 
         if SCRIPT_DIR_PATH.name != 'jailmaker':
             Message.dprint(
@@ -3199,7 +3196,12 @@ class Jailmaker:
     ]
 
     def __init__(self):
-        self._parser = argparse.ArgumentParser(description=__doc__, epilog=DISCLAIMER, allow_abbrev=False)
+        self._parser = argparse.ArgumentParser(
+            description=__doc__,
+            epilog=Message.DISCLAIMER,
+            allow_abbrev=False
+        )
+
         self._parser.add_argument('--version', action='version', version=__version__)
 
         subparser = self._parser.add_subparsers(
@@ -3239,7 +3241,7 @@ class Jailmaker:
         # added below as needed
         kwargs['add_help'] = False
 
-        kwargs['epilog'] = DISCLAIMER
+        kwargs['epilog'] = Message.DISCLAIMER
         kwargs['exit_on_error'] = False
 
         func = kwargs.pop('func')
