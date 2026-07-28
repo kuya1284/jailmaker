@@ -494,6 +494,194 @@ class Chroot:
         os.chdir(self.initial_cwd)
 
 
+class System:
+    @staticmethod
+    def get_truenas_version():
+        """
+        Returns the TrueNAS SemVer version that's currently installed.
+        """
+        os_version = Path('/etc/version')
+
+        if not os_version.exists():
+            nvidia_fail(f'Failed to determine TrueNAS because "/etc/version" is missing')
+
+        os_version = os_version.read_text()
+
+        if not os_version:
+            nvidia_fail('Failed to determine TrueNAS version')
+
+        return os_version
+
+
+    @staticmethod
+    def get_text_editor():
+        def get_from_environ(key):
+            if editor := os.environ.get(key):
+                return shutil.which(editor)
+
+        return (get_from_environ('VISUAL')
+            or get_from_environ('EDITOR')
+            or shutil.which('editor')
+            or shutil.which('/usr/bin/editor')
+            or 'nano'
+        )
+
+
+    @staticmethod
+    def get_mount_point(path):
+        """
+        Return the mount point on which the given path resides.
+        """
+        path = path.resolve()
+
+        while not path.is_mount():
+            path = path.parent
+
+        return path
+
+
+    @staticmethod
+    def get_relative_path_in_jailmaker_dir(absolute_path):
+        return absolute_path.relative_to(SCRIPT_DIR_PATH)
+
+
+    @staticmethod
+    def get_jail_path(jail_name):
+        return JAILS_DIR_PATH / jail_name
+
+
+    @staticmethod
+    def get_jail_config_path(jail_name):
+        return System.get_jail_path(jail_name) / JAIL_CONFIG_NAME
+
+
+    @staticmethod
+    def get_jail_rootfs_path(jail_name):
+        return System.get_jail_path(jail_name) /  JAIL_ROOTFS_NAME
+
+
+    @staticmethod
+    def get_zfs_dataset(path):
+        """
+        Get ZFS dataset path.
+        """
+        def _clean_field(field):
+            # Restore spaces that were encoded
+            #
+            # <https://github.com/openzfs/zfs/issues/11182>
+            return field.replace('\\040', ' ')
+
+        path = str(path.resolve())
+        mounts = Path('/proc/mounts')
+
+        with mounts.open('r') as f:
+            for line in f:
+                fields = line.split()
+                relative_path = fields[0]
+                absolute_path = fields[1]
+                fs_type = fields[2]
+
+                if 'zfs' == fs_type and path == _clean_field(absolute_path):
+                    return _clean_field(relative_path)
+
+        return ''
+
+
+    @staticmethod
+    def get_zfs_base_path():
+        """
+        Get ZFS dataset path for Jailmaker directory.
+        """
+        zfs_base_path = System.get_zfs_dataset(SCRIPT_DIR_PATH)
+
+        if not zfs_base_path:
+            fail('Failed to get dataset path for Jailmaker directory.')
+
+        return Path(zfs_base_path)
+
+
+    @staticmethod
+    def create_zfs_dataset(absolute_path):
+        """
+        Create a ZFS dataset inside the Jailmaker directory at the
+        provided absolute path.
+
+        Examples:
+        - /mnt/mypool/jailmaker/jails
+        - /mnt/mypool/jailmaker/jails/newjail
+        """
+        relative_path = System.get_relative_path_in_jailmaker_dir(absolute_path)
+        dataset_to_create = System.get_zfs_base_path() / relative_path
+
+        eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
+
+        # subprocess.CalledProcessError will be caught by create_jail()
+        subprocess.run(['zfs', 'create', dataset_to_create], check=True)
+
+
+    @staticmethod
+    def remove_zfs_dataset(jail_path):
+        """
+        Remove a ZFS dataset inside the Jailmaker directory at the provided
+        absolute path.
+
+        Example: /mnt/mypool/jailmaker/jails/oldjail
+        """
+        relative_path = System.get_relative_path_in_jailmaker_dir(jail_path)
+        dataset_to_remove = System.get_zfs_base_path() / relative_path
+
+        eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
+
+        # subprocess.CalledProcessError will be caught by create_jail()
+        subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
+
+
+    @staticmethod
+    def toggle_system_resources_dataset(is_editable):
+        """
+        Toggles the TrueNAS Unix System Resources (/usr) dataset to be
+        editable or read-only.
+        """
+        try:
+            zfs_list = 'zfs list -H -o name /usr'
+            zfs_list = subprocess.run(zfs_list, check=True, shell=True, capture_output=True)
+
+            try:
+                readonly = 'off' if is_editable else 'on'
+                usr_dataset = zfs_list.stdout.decode().strip()
+
+                subprocess.run(['zfs', 'set', f'readonly={readonly}', usr_dataset], check=True)
+            except subprocess.CalledProcessError as e:
+                action = 'editable' if is_editable else 'read-only'
+                nvidia_fail(f'Failed to toggle /usr dataset to {action}: {e}')
+
+        except subprocess.CalledProcessError as e:
+            nvidia_fail(f'Failed to get /usr dataset: {e}')
+
+
+    @staticmethod
+    def toggle_nvidia_drivers_setting(is_enable):
+        """
+        Enables/disables the "Install NVIDIA Drivers" configuration setting.
+        """
+        # Just continue if the driver is already installed
+        if is_enable and shutil.which('nvidia-smi'):
+            return
+
+        try:
+            true_or_false = 'true' if is_enable else 'false'
+            setting_json = f'{{ "nvidia": {true_or_false} }}'
+            midclt = f"midclt call docker.update '{setting_json}'"
+
+            subprocess.run(midclt, check=True, shell=True, stdout=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as e:
+            enable_or_disable = 'enable' if is_enable else 'disable'
+            nvidia_fail(f'Failed to {enable_or_disable} NVIDIA driver: {e}')
+
+        # Wait for the change to take effect
+        time.sleep(1)
+
+
 class Jail:
     def __init__(self, name=None):
         self._name = name
@@ -504,7 +692,7 @@ class Jail:
     def _get_jail_os_info(jail_name):
         os_info = {}
 
-        with Chroot(get_jail_rootfs_path(jail_name)):
+        with Chroot(System.get_jail_rootfs_path(jail_name)):
             # Use chroot to correctly resolve os-release symlink (for nixos)
             for os_release in ['/etc/os-release', '/usr/lib/os-release']:
                 try:
@@ -524,7 +712,7 @@ class Jail:
         """
         Confirms if a jail name is available for use.
         """
-        if not get_jail_path(name).exists():
+        if not System.get_jail_path(name).exists():
             return True
 
         if warn:
@@ -568,54 +756,6 @@ class Jail:
             return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
         except FileNotFoundError:
             return []
-
-
-# FIXME: Create System class and move this there
-    @staticmethod
-    def _get_mount_point(path):
-        """
-        Return the mount point on which the given path resides.
-        """
-        path = path.resolve()
-
-        while not path.is_mount():
-            path = path.parent
-
-        return path
-
-
-# FIXME: Create System class and move this there
-    @staticmethod
-    def _get_relative_path_in_jailmaker_dir(absolute_path):
-        return absolute_path.relative_to(SCRIPT_DIR_PATH)
-
-
-# FIXME: Create System class and move this there
-    @staticmethod
-    def _get_zfs_dataset(path):
-        """
-        Get ZFS dataset path.
-        """
-        def _clean_field(field):
-            # Restore spaces that were encoded
-            #
-            # <https://github.com/openzfs/zfs/issues/11182>
-            return field.replace('\\040', ' ')
-
-        path = str(path.resolve())
-        mounts = Path('/proc/mounts')
-
-        with mounts.open('r') as f:
-            for line in f:
-                fields = line.split()
-                relative_path = fields[0]
-                absolute_path = fields[1]
-                fs_type = fields[2]
-
-                if 'zfs' == fs_type and path == _clean_field(absolute_path):
-                    return _clean_field(relative_path)
-
-        return ''
 
 
 # FIXME: Create a Message class and move this there
@@ -735,13 +875,13 @@ class Jail:
 
             print('Restoring the NVIDIA Open Kernel driver...')
             uninstall_nvidia_modules()
-            toggle_nvidia_drivers_setting(False)
-            toggle_system_resources_dataset(True)
+            System.toggle_nvidia_drivers_setting(False)
+            System.toggle_system_resources_dataset(True)
 
             shutil.move(backup_driver_file, get_nvidia_proprietary_driver_file())
 
-            toggle_system_resources_dataset(False)
-            toggle_nvidia_drivers_setting(True)
+            System.toggle_system_resources_dataset(False)
+            System.toggle_nvidia_drivers_setting(True)
             install_nvidia_modules()
 
             driver_version = get_nvidia_driver_version()
@@ -755,7 +895,7 @@ class Jail:
 
             return 0
 
-        if parse_version(get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+        if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
             print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
             return 1
 
@@ -772,7 +912,7 @@ class Jail:
 
         # Make sure the "Install NVIDIA Drivers" configuration setting is
         # enabled, then install the modules and driver
-        toggle_nvidia_drivers_setting(True)
+        System.toggle_nvidia_drivers_setting(True)
         install_nvidia_modules()
 
         install_nvidia_proprietary_driver()
@@ -834,11 +974,11 @@ class Jail:
 
 
     def _set_system_path(self):
-        self._system_path = get_jail_path(self._name)
+        self._system_path = System.get_jail_path(self._name)
 
 
     def _set_rootfs_path(self):
-        self._rootfs_path = get_jail_rootfs_path(self._name)
+        self._rootfs_path = System.get_jail_rootfs_path(self._name)
 
 
     def _init_kill_event(self):
@@ -1025,7 +1165,7 @@ class Jail:
         input(f'{GREEN}Press Enter to open the text editor.{NORMAL}')
 
         with tempfile.NamedTemporaryFile(mode='w+t') as fp:
-            subprocess.call([get_text_editor(), fp.name])
+            subprocess.call([System.get_text_editor(), fp.name])
 
             fp.seek(0)
             self._config.my_read_file(fp)
@@ -1338,60 +1478,14 @@ class Jail:
         return is_start_now
 
 
-    def _get_zfs_base_path(self):
-        """
-        Get ZFS dataset path for Jailmaker directory.
-        """
-        zfs_base_path = self._get_zfs_dataset(SCRIPT_DIR_PATH)
-
-        if not zfs_base_path:
-            fail('Failed to get dataset path for Jailmaker directory.')
-
-        return Path(zfs_base_path)
-
-
-    def _create_zfs_dataset(self, absolute_path):
-        """
-        Create a ZFS dataset inside the Jailmaker directory at the
-        provided absolute path.
-
-        Examples:
-        - /mnt/mypool/jailmaker/jails
-        - /mnt/mypool/jailmaker/jails/newjail
-        """
-        relative_path = self._get_relative_path_in_jailmaker_dir(absolute_path)
-        dataset_to_create = self._get_zfs_base_path() / relative_path
-
-        eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
-
-        # subprocess.CalledProcessError will be caught by create_jail()
-        subprocess.run(['zfs', 'create', dataset_to_create], check=True)
-
-
-    def _remove_zfs_dataset(self):
-        """
-        Remove a ZFS dataset inside the Jailmaker directory at the provided
-        absolute path.
-
-        Example: /mnt/mypool/jailmaker/jails/oldjail
-        """
-        relative_path = self._get_relative_path_in_jailmaker_dir(self._system_path)
-        dataset_to_remove = self._get_zfs_base_path() / relative_path
-
-        eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
-
-        # subprocess.CalledProcessError will be caught by create_jail()
-        subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
-
-
     def _cleanup(self):
         """
         Clean up Jail.
         """
-        if self._get_zfs_dataset(self._system_path):
+        if System.get_zfs_dataset(self._system_path):
             eprint(f'Cleaning up: {self._system_path}.')
 
-            self._remove_zfs_dataset()
+            System.remove_zfs_dataset(self._system_path)
             print()
             return
 
@@ -1493,7 +1587,7 @@ class Jail:
 
             return 1
 
-        if not self._get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
+        if not System.get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
             dprint(
                 f"""
                 {YELLOW}{BOLD}WARNING: BEWARE OF DATA LOSS{NORMAL}
@@ -1522,20 +1616,20 @@ class Jail:
         try:
             # Create the dir or dataset where to store the jails
             if not JAILS_DIR_PATH.exists():
-                if self._get_zfs_dataset(SCRIPT_DIR_PATH):
+                if System.get_zfs_dataset(SCRIPT_DIR_PATH):
                     # Creating "jails" dataset if "jailmaker" is a ZFS
                     # dataset
-                    self._create_zfs_dataset(JAILS_DIR_PATH)
+                    System.create_zfs_dataset(JAILS_DIR_PATH)
                 else:
                     JAILS_DIR_PATH.mkdir(parents=True, exist_ok=True)
 
                 JAILS_DIR_PATH.chmod(0o755)
 
             # Creating a dataset for the jail if the jails dir is a dataset
-            if self._get_zfs_dataset(JAILS_DIR_PATH):
-                self._create_zfs_dataset(self._system_path)
+            if System.get_zfs_dataset(JAILS_DIR_PATH):
+                System.create_zfs_dataset(self._system_path)
 
-            jail_config_path = get_jail_config_path(self._name)
+            jail_config_path = System.get_jail_config_path(self._name)
             self._set_rootfs_path()
 
             # Create directory for rootfs
@@ -1786,12 +1880,12 @@ class Jail:
             eprint(f'A jail with name {self._name} does not exist.')
             return 1
 
-        jail_config_file = get_jail_config_path(self._name)
+        jail_config_file = System.get_jail_config_path(self._name)
 
         old_config = jail_config_file.read_text()
 
         try:
-            subprocess.run([get_text_editor(), jail_config_file], check=True)
+            subprocess.run([System.get_text_editor(), jail_config_file], check=True)
         except subprocess.CalledProcessError as e:
             eprint(f'An error occurred while editing {jail_config_file}.')
             return e.returncode
@@ -1824,7 +1918,7 @@ class Jail:
             return 1
 
         self._set_system_path()
-        dataset = self._get_zfs_dataset(self._system_path)
+        dataset = System.get_zfs_dataset(self._system_path)
 
         if dataset:
             dprint(
@@ -1863,7 +1957,7 @@ class Jail:
 
         self._set_system_path()
         self._set_rootfs_path()
-        jail_config_path = get_jail_config_path(self._name)
+        jail_config_path = System.get_jail_config_path(self._name)
 
         config = self._parse_config_file(jail_config_path)
 
@@ -2028,7 +2122,7 @@ class Jail:
 
         for jail_name in self._get_all_names():
 # FIXME: Refactor
-            config = self._parse_config_file(get_jail_config_path(jail_name))
+            config = self._parse_config_file(System.get_jail_config_path(jail_name))
 
 # FIXME: Refactor
             if config and config.my_getboolean('startup') and start_jail(jail_name) != 0:
@@ -2133,7 +2227,7 @@ class Jail:
             jails[jail_name] = {'name': jail_name, 'running': False}
             jail = jails[jail_name]
 
-            config = self._parse_config_file(get_jail_config_path(jail_name))
+            config = self._parse_config_file(System.get_jail_config_path(jail_name))
 
             if config:
                 jail['startup'] = config.my_getboolean('startup')
@@ -2270,19 +2364,6 @@ def nvidia_fail(error_msg):
     extra_msg = 'disable the "gpu_passthrough_nvidia" setting if the problem persists'
 
     fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
-
-
-# FIXME: Create System class and move this there
-def get_jail_path(jail_name):
-    return JAILS_DIR_PATH / jail_name
-
-# FIXME: Create System class and move this there
-def get_jail_config_path(jail_name):
-    return get_jail_path(jail_name) / JAIL_CONFIG_NAME
-
-# FIXME: Create System class and move this there
-def get_jail_rootfs_path(jail_name):
-    return get_jail_path(jail_name) /  JAIL_ROOTFS_NAME
 
 
 def test_intel_driver():
@@ -2432,7 +2513,7 @@ def is_nvidia_proprietary_driver_required():
     """
     # Short-circuit because TrueNAS CE versions below Goldeye already
     # include the NVIDIA Proprietary driver
-    if parse_version(get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+    if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
         return False
 
     # Was the Open Kernel driver already replaced with the Proprietary
@@ -2451,24 +2532,6 @@ def is_nvidia_proprietary_driver_required():
     return compute_capability and float(compute_capability) < 7.5
 
 
-# FIXME: Create System class and move this there
-def get_truenas_version():
-    """
-    Returns the TrueNAS SemVer version that's currently installed.
-    """
-    os_version = Path('/etc/version')
-
-    if not os_version.exists():
-        nvidia_fail(f'Failed to determine TrueNAS because "/etc/version" is missing')
-
-    os_version = os_version.read_text()
-
-    if not os_version:
-        nvidia_fail('Failed to determine TrueNAS version')
-
-    return os_version
-
-
 def delete_old_nvidia_open_driver_backups():
     """
     Deletes old NVIDIA Open Kernel driver backup(s) whenever TrueNAS
@@ -2481,7 +2544,7 @@ def delete_old_nvidia_open_driver_backups():
         ext_version = re.search(r'nvidia-open-truenas-([\d.]+).raw', str(back_up_file))
         ext_version = ext_version.group(1) if ext_version else None
 
-        if ext_version and parse_version(ext_version) == parse_version(get_truenas_version()):
+        if ext_version and parse_version(ext_version) == parse_version(System.get_truenas_version()):
             continue
 
         back_up_file.unlink()
@@ -2497,13 +2560,14 @@ def download_nvidia_proprietary_driver():
     <https://forums.truenas.com/t/nvidia-compatible-driver-test-for-truenas-25-10-goldeye/53395>
     <https://www.reddit.com/r/truenas/comments/1rn9hom/running_a_legacy_nvidia_gpu_gtx_1070_on_truenas>
     """
-    os_version = get_truenas_version()
+    os_version = System.get_truenas_version()
     base_driver_url = 'https://truenas-drivers.zhouyou.info'
     driver_url = f'{base_driver_url}/{os_version}/nvidia.raw'
     checksum_url = f'{base_driver_url}/{os_version}/nvidia.raw.sha256'
     driver_file = Path('/tmp/nvidia.raw')
     checksum_file = Path('/tmp/nvidia.raw.sha256')
 
+# FIXME: Create method in a new Downloader class then refactor the following
     try:
         subprocess.run(['wget', '-q', driver_url, '-O', driver_file], check=True)
     except subprocess.CalledProcessError:
@@ -2524,51 +2588,6 @@ def download_nvidia_proprietary_driver():
     return driver_file
 
 
-# FIXME: Create System class and move this there
-def toggle_nvidia_drivers_setting(is_enable):
-    """
-    Enables/disables the "Install NVIDIA Drivers" configuration setting.
-    """
-    # Just continue if the driver is already installed
-    if is_enable and shutil.which('nvidia-smi'):
-        return
-
-    try:
-        true_or_false = 'true' if is_enable else 'false'
-        json = f'{{ "nvidia": {true_or_false} }}'
-        midclt = f"midclt call docker.update '{json}'"
-
-        subprocess.run(midclt, check=True, shell=True, stdout=subprocess.DEVNULL)
-    except subprocess.CalledProcessError as e:
-        enable_or_disable = 'enable' if is_enable else 'disable'
-        nvidia_fail(f'Failed to {enable_or_disable} NVIDIA driver: {e}')
-
-    # Wait for the change to take effect
-    time.sleep(1)
-
-
-# FIXME: Create System class and move this there
-def toggle_system_resources_dataset(is_editable):
-    """
-    Toggles the TrueNAS Unix System Resources (/usr) dataset to be
-    editable or read-only.
-    """
-    try:
-        zfs_list = 'zfs list -H -o name /usr'
-        zfs_list = subprocess.run(zfs_list, check=True, shell=True, capture_output=True)
-
-        try:
-            readonly = 'off' if is_editable else 'on'
-            usr_dataset = zfs_list.stdout.decode().strip()
-
-            subprocess.run(['zfs', 'set', f'readonly={readonly}', usr_dataset], check=True)
-        except subprocess.CalledProcessError as e:
-            action = 'editable' if is_editable else 'read-only'
-            nvidia_fail(f'Failed to toggle /usr dataset to {action}: {e}')
-    except subprocess.CalledProcessError as e:
-        nvidia_fail(f'Failed to get /usr dataset: {e}')
-
-
 def get_nvidia_proprietary_driver_file():
     """
     Returns the NVIDIA Proprietary driver file as a Path object.
@@ -2580,7 +2599,7 @@ def get_nvidia_open_driver_backup_file():
     """
     Returns the NVIDIA Open Kernel driver backup file as a Path object.
     """
-    os_version = get_truenas_version()
+    os_version = System.get_truenas_version()
 
     return Path(f'{SYSEXT_PATH}/nvidia-open-truenas-{os_version}.raw')
 
@@ -2613,8 +2632,8 @@ def install_nvidia_proprietary_driver():
     # Temporarily disable the "Install NVIDIA Drivers" configuration
     # setting and uninstall the Open Kernel modules/driver
     uninstall_nvidia_modules()
-    toggle_nvidia_drivers_setting(False)
-    toggle_system_resources_dataset(True)
+    System.toggle_nvidia_drivers_setting(False)
+    System.toggle_system_resources_dataset(True)
 
     is_installed = False
     installed_driver_file = get_nvidia_proprietary_driver_file()
@@ -2644,8 +2663,8 @@ def install_nvidia_proprietary_driver():
     # Re-enable the "Install NVIDIA Drivers" configuration setting to
     # automatically merge the system extensions, then install the
     # modules
-    toggle_system_resources_dataset(False)
-    toggle_nvidia_drivers_setting(True)
+    System.toggle_system_resources_dataset(False)
+    System.toggle_nvidia_drivers_setting(True)
     install_nvidia_modules()
 
     # If all has gone according to plan, the Open Kernel driver should
@@ -2736,7 +2755,7 @@ def passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, jai
     """
     Enables NVIDIA GPU passthrough from the host to the jail.
     """
-    jail_rootfs_path = get_jail_rootfs_path(jail_name)
+    jail_rootfs_path = System.get_jail_rootfs_path(jail_name)
     ld_config_file = jail_rootfs_path / f'etc/ld.so.conf.d/{SHORTNAME}-nvidia.conf'
 
     # Should the config file be deleted, if it was created when
@@ -2751,7 +2770,7 @@ def passthrough_nvidia(is_gpu_passthrough_nvidia, systemd_nspawn_extra_args, jai
 
     # Make sure the "Install NVIDIA Drivers" configuration setting is
     # enabled, then install the modules and driver
-    toggle_nvidia_drivers_setting(True)
+    System.toggle_nvidia_drivers_setting(True)
     install_nvidia_modules()
     test_nvidia_driver()
 
@@ -2909,7 +2928,7 @@ def restart_jail(jail_name):
     return Jail(jail_name).restart()
 
 
-# FIXME: Create System class and move this there
+# FIXME: Create Download class and move this there
 def validate_sha256(file_path, digest):
     """
     Validates if a file matches a sha256 digest.
@@ -2947,20 +2966,6 @@ def agree(question, default=None):
             return user_input.lower() == 'y'
 
         eprint('Invalid input. Please type "y" for yes or "n" for no and press enter.')
-
-
-# FIXME: Create System class and move this there
-def get_text_editor():
-    def get_from_environ(key):
-        if editor := os.environ.get(key):
-            return shutil.which(editor)
-
-    return (get_from_environ('VISUAL')
-        or get_from_environ('EDITOR')
-        or shutil.which('editor')
-        or shutil.which('/usr/bin/editor')
-        or 'nano'
-    )
 
 
 def create_jail(**create_options):
@@ -3147,7 +3152,7 @@ def init_commands(parser):
         },
         {
             'name': 'edit',
-            'help': f'Edit jail config with "{get_text_editor()}" text editor',
+            'help': f'Edit jail config with "{System.get_text_editor()}" text editor',
             'func': edit_jail,
             'options_or_positional_args': [jail_name_help.copy()],
         },
