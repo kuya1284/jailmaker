@@ -1089,16 +1089,32 @@ class GPU:
 
 
     @staticmethod
+    def get_nvidia_driver_version(is_verbose=False):
+        if is_verbose:
+            driver_version_file = Path('/proc/driver/nvidia/version')
+
+            if not driver_version_file.exists():
+                GPU.nvidia_fail('NVIDIA driver missing')
+
+            return driver_version_file.read_text()
+
+        driver_version = None
+
+        try:
+            nvidia_smi_args = ['--query-gpu=driver_version','--format=csv,noheader']
+            driver_version = GPU.get_nvidia_smi_response(nvidia_smi_args)
+        except subprocess.CalledProcessError as e:
+            GPU.nvidia_fail(f'Failed to determine NVIDIA driver version: {e}')
+
+        return driver_version
+
+
+    @staticmethod
     def is_nvidia_open_driver_installed():
         """
         Is the NVIDIA Open Kernel driver installed?
         """
-        driver_version_file = Path('/proc/driver/nvidia/version')
-
-        if not driver_version_file.exists():
-            GPU.nvidia_fail('NVIDIA driver missing')
-
-        return 'Open Kernel' in driver_version_file.read_text()
+        return 'Open Kernel' in GPU.get_nvidia_driver_version(True)
 
 
     @staticmethod
@@ -1171,19 +1187,6 @@ class GPU:
             subprocess.run(modprobe, check=True, shell=True)
         except subprocess.CalledProcessError as e:
             GPU.nvidia_fail(f'Failed to remove one or more NVIDIA kernel modules: {e}')
-
-
-    @staticmethod
-    def get_nvidia_driver_version():
-        driver_version = None
-
-        try:
-            nvidia_smi_args = ['--query-gpu=driver_version','--format=csv,noheader']
-            driver_version = GPU.get_nvidia_smi_response(nvidia_smi_args)
-        except subprocess.CalledProcessError as e:
-            GPU.nvidia_fail(f'Failed to determine NVIDIA driver version: {e}')
-
-        return driver_version
 
 
     @staticmethod
@@ -1315,88 +1318,122 @@ class GPU:
 
 
     @staticmethod
-    def install_or_uninstall_nvidia_proprietary_driver(**driver_options):
+    def get_nvidia_persistence_mode():
+        try:
+            # Was persistence mode previously enabled?
+            nvidia_smi_args = ['--query-gpu=persistence_mode', '--format=csv,noheader']
+            return GPU.get_nvidia_smi_response(nvidia_smi_args)
+        except subprocess.CalledProcessError as smi_error:
+            GPU.nvidia_fail(f'Failed to determine NVIDIA Persistence Mode status: {smi_error}')
+
+        return None
+
+
+    @staticmethod
+    def nvidia_proprietary_driver(**driver_options):
         """
-        Installs or uninstalls the NVIDIA Proprietary Driver.
+        Installs or uninstalls the NVIDIA Proprietary Driver, or returns
+        the installation status or version.
         """
-        action = driver_options.pop('action', None)
+        match driver_options.pop('action', None):
+            case 'install':
+                print()
 
-        print()
+                if parse_version(System.get_truenas_version()) < parse_version(System.VERSION_GOLDEYE):
+                    print(Message.get_styled(
+                        'NVIDIA Proprietary driver is already installed... nothing to do.',
+                        'yellow'
+                    ))
 
-        if action == 'uninstall':
-            if GPU.is_nvidia_open_driver_installed():
-                print(Message.get_styled(
-                    'NVIDIA Proprietary driver not installed... nothing to do.',
-                    'yellow'
-                ))
+                    return 1
 
-                return 0
+                if not GPU.test_nvidia_gpu_exists():
+                    return 1
 
-            backup_driver_file = GPU.get_nvidia_open_driver_backup_file()
+                # Replace the NVIDIA Open Kernel driver with the NVIDIA
+                # Proprietary driver when applicable
+                if not GPU.is_nvidia_open_driver_installed():
+                    print(Message.get_styled(
+                        'NVIDIA Proprietary driver is already installed... nothing to do.',
+                        'yellow'
+                    ))
 
-            if not backup_driver_file.is_file():
-                Message.eprint('NVIDIA Open Kernel driver missing.')
-                return 1
+                    return 0
 
-            print('Restoring the NVIDIA Open Kernel driver...')
-            GPU.uninstall_nvidia_modules()
-            System.toggle_nvidia_drivers_setting(False)
-            System.toggle_system_resources_dataset(True)
+                print('Installing the NVIDIA Proprietary driver...')
 
-            shutil.move(backup_driver_file, GPU.get_nvidia_proprietary_driver_file())
+                # Make sure the "Install NVIDIA Drivers" configuration setting
+                # is enabled, before installing the modules and driver
+                System.toggle_nvidia_drivers_setting(True)
+                GPU.install_nvidia_modules()
+                GPU.install_nvidia_proprietary_driver()
 
-            System.toggle_system_resources_dataset(False)
-            System.toggle_nvidia_drivers_setting(True)
-            GPU.install_nvidia_modules()
+                driver_version = GPU.get_nvidia_driver_version()
+                success_msg = 'NVIDIA Proprietary Driver was installed successfully, but the version could not be determined.'
 
-            driver_version = GPU.get_nvidia_driver_version()
-            success_msg = 'NVIDIA Open Kernel Driver was restored successfully, but the version could not be determined.'
+                if driver_version:
+                    success_msg = f'NVIDIA Proprietary Driver "{driver_version}" was installed successfully.'
 
-            if driver_version:
-                success_msg = f'NVIDIA Open Kernel Driver "{driver_version}" was restored successfully.'
+                print(success_msg)
+                print()
 
-            print(success_msg)
-            print()
+            case 'uninstall':
+                print()
 
-            return 0
+                if GPU.is_nvidia_open_driver_installed():
+                    print(Message.get_styled(
+                        'NVIDIA Proprietary driver not installed... nothing to do.',
+                        'yellow'
+                    ))
 
-        if parse_version(System.get_truenas_version()) < parse_version(System.VERSION_GOLDEYE):
-            print(Message.get_styled(
-                'NVIDIA Proprietary driver is already installed... nothing to do.',
-                'yellow'
-            ))
+                    return 0
 
-            return 1
+                backup_driver_file = GPU.get_nvidia_open_driver_backup_file()
 
-        if not GPU.test_nvidia_gpu_exists():
-            return 1
+                if not backup_driver_file.is_file():
+                    Message.eprint('NVIDIA Open Kernel driver missing.')
+                    return 1
 
-        # Replace the NVIDIA Open Kernel driver with the NVIDIA
-        # Proprietary driver when applicable
-        if not GPU.is_nvidia_open_driver_installed():
-            print(Message.get_styled(
-                'NVIDIA Proprietary driver is already installed... nothing to do.',
-                'yellow'
-            ))
+                print('Restoring the NVIDIA Open Kernel driver...')
+                GPU.uninstall_nvidia_modules()
+                System.toggle_nvidia_drivers_setting(False)
+                System.toggle_system_resources_dataset(True)
 
-            return 0
+                shutil.move(backup_driver_file, GPU.get_nvidia_proprietary_driver_file())
 
-        print('Installing the NVIDIA Proprietary driver...')
+                System.toggle_system_resources_dataset(False)
+                System.toggle_nvidia_drivers_setting(True)
+                GPU.install_nvidia_modules()
 
-        # Make sure the "Install NVIDIA Drivers" configuration setting
-        # is enabled, before installing the modules and driver
-        System.toggle_nvidia_drivers_setting(True)
-        GPU.install_nvidia_modules()
-        GPU.install_nvidia_proprietary_driver()
+                driver_version = GPU.get_nvidia_driver_version()
+                success_msg = 'NVIDIA Open Kernel Driver was restored successfully, but the version could not be determined.'
 
-        driver_version = GPU.get_nvidia_driver_version()
-        success_msg = 'NVIDIA Proprietary Driver was installed successfully, but the version could not be determined.'
+                if driver_version:
+                    success_msg = f'NVIDIA Open Kernel Driver "{driver_version}" was restored successfully.'
 
-        if driver_version:
-            success_msg = f'NVIDIA Proprietary Driver "{driver_version}" was installed successfully.'
+                print(success_msg)
+                print()
 
-        print(success_msg)
-        print()
+            case 'status':
+                is_proprietary = not GPU.is_nvidia_open_driver_installed()
+                status = Message.get_styled('Yes', 'green') if is_proprietary else Message.get_styled('No', 'red')
+                driver_version = GPU.get_nvidia_driver_version()
+
+                persistence_mode = GPU.get_nvidia_persistence_mode()
+                persistence_mode = Message.get_styled(persistence_mode, 'green' if persistence_mode == 'Enabled' else 'red')
+
+                Message.dprint(
+                    f"""
+                    NVIDIA Proprietary Driver Installed? {status}
+                    Driver Version: {driver_version}
+                    Persistence Mode: {persistence_mode}
+                    """
+                )
+
+            case 'version':
+                print()
+                print(GPU.get_nvidia_driver_version(True))
+
         return 0
 
 
@@ -1411,14 +1448,7 @@ class GPU:
         try:
             subprocess.run(['nvidia-persistenced'], check=True, stderr=subprocess.DEVNULL)
         except subprocess.CalledProcessError as persistenced_error:
-            persistence_mode = None
-
-            try:
-                # Was persistence mode previously enabled?
-                nvidia_smi_args = ['--query-gpu=persistence_mode', '--format=csv,noheader']
-                persistence_mode = GPU.get_nvidia_smi_response(nvidia_smi_args)
-            except subprocess.CalledProcessError as smi_error:
-                GPU.nvidia_fail(f'Failed to determine NVIDIA Persistence Mode status: {smi_error}')
+            persistence_mode = GPU.get_nvidia_persistence_mode()
 
             if persistence_mode and 'Enabled' not in persistence_mode:
                 GPU.nvidia_fail(f'Failed to initialize "NVIDIA Persistence Mode": {persistenced_error}')
@@ -3098,12 +3128,12 @@ class Jailmaker:
             {
                 'name': 'nvidia',
                 'help': 'Install or uninstall NVIDIA Proprietary driver on host (TrueNAS Goldeye or newer only)',
-                'func': GPU.install_or_uninstall_nvidia_proprietary_driver,
+                'func': GPU.nvidia_proprietary_driver,
                 'options_or_positional_args': [
                     {
                         'name_or_flags': '--action',
-                        'help': 'Install or uninstall',
-                        'choices': ['install', 'uninstall'],
+                        'help': 'NVIDIA Proprietary driver actions',
+                        'choices': ['install', 'uninstall', 'status', 'version'],
                         'required': True,
                     },
                 ],
