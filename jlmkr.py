@@ -581,15 +581,13 @@ class System:
         """
         os_version = Path('/etc/version')
 
-# FIXME: Refactor... this should not use nvidia_fail()
         if not os_version.exists():
-            GPU.nvidia_fail(f'Failed to determine TrueNAS because "/etc/version" is missing')
+            Message.fail(f'Failed to determine TrueNAS because "/etc/version" is missing')
 
         os_version = os_version.read_text()
 
-# FIXME: Refactor... this should not use nvidia_fail()
         if not os_version:
-            GPU.nvidia_fail('Failed to determine TrueNAS version')
+            Message.fail('Failed to determine TrueNAS version')
 
         return os_version
 
@@ -747,7 +745,6 @@ class System:
         Toggles the TrueNAS Unix System Resources (/usr) dataset to be
         editable or read-only.
         """
-# FIXME: This should not use nvidia_fail()
         try:
             zfs_list = 'zfs list -H -o name /usr'
             zfs_list = subprocess.run(zfs_list, check=True, shell=True, capture_output=True)
@@ -759,10 +756,10 @@ class System:
                 subprocess.run(['zfs', 'set', f'readonly={readonly}', usr_dataset], check=True)
             except subprocess.CalledProcessError as e:
                 action = 'editable' if is_editable else 'read-only'
-                GPU.nvidia_fail(f'Failed to toggle /usr dataset to {action}: {e}')
+                Message.fail(f'Failed to toggle /usr dataset to {action}: {e}')
 
         except subprocess.CalledProcessError as e:
-            GPU.nvidia_fail(f'Failed to get /usr dataset: {e}')
+            Message.fail(f'Failed to get /usr dataset: {e}')
 
 
     @staticmethod
@@ -782,9 +779,8 @@ class System:
 
             subprocess.run(midclt, check=True, shell=True, stdout=subprocess.DEVNULL)
         except subprocess.CalledProcessError as e:
-# FIXME: Should this still be calling nvidia_fail()?
             enable_or_disable = 'enable' if is_enable else 'disable'
-            GPU.nvidia_fail(f'Failed to {enable_or_disable} NVIDIA driver: {e}')
+            Message.fail(f'Failed to {enable_or_disable} the "Install NVIDIA Drivers" setting: {e}')
 
         # Wait for the change to take effect
         time.sleep(1)
