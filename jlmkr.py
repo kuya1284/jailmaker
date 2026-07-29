@@ -190,17 +190,6 @@ SHORTNAME = 'jlmkr'
 VERSION_GOLDEYE = '25.10'
 
 
-# FIXME: Move to Message class
-# Colors are only needed for an interactive TTY
-is_tty = sys.stdout.isatty()
-BOLD = '\033[1m' if is_tty else ''
-RED = '\033[91m' if is_tty else ''
-GREEN = '\033[92m' if is_tty else ''
-YELLOW = '\033[93m' if is_tty else ''
-UNDERLINE = '\033[4m' if is_tty else ''
-NORMAL = '\033[0m' if is_tty else ''
-
-
 class KeyValueParser(configparser.ConfigParser):
     # Used in parser getters to indicate the default behavior when a
     # specific option is not found, which is needed to ensure `None` as a
@@ -510,14 +499,36 @@ class Chroot:
 
 
 class Message:
-    DISCLAIMER = f"""{YELLOW}{BOLD}{__disclaimer__}{NORMAL}"""
+    STYLES = {
+        'bold': '\033[1m',
+        'clear': '\033[0m',
+        'green': '\033[92m',
+        'red': '\033[91m',
+        'underline': '\033[4m',
+        'yellow': '\033[93m',
+    }
+
+    DISCLAIMER = f"""{STYLES['yellow']}{STYLES['bold']}{__disclaimer__}{STYLES['clear']}\n"""
 
     @staticmethod
-    def eprint(*args, **kwargs):
+    def get_styled(text, color=None, is_bold=False, is_underline=False):
+        # Colors are only allowed for an interactive TTY
+        is_tty = sys.stdout.isatty()
+
+        color = Message.STYLES[color] if is_tty and color in Message.STYLES else ''
+        bold = Message.STYLES['bold'] if is_tty and is_bold else ''
+        underline = Message.STYLES['underline'] if is_tty and is_underline else ''
+        clear = Message.STYLES['clear'] if is_tty else ''
+
+        return f'{color}{bold}{underline}{text}{clear}'
+
+
+    @staticmethod
+    def eprint(error='', is_bold=False):
         """
         Print to stderr.
         """
-        print(*args, file=sys.stderr, **kwargs)
+        print(Message.get_styled(error, 'red', is_bold), file=sys.stderr)
 
 
     @staticmethod
@@ -535,11 +546,11 @@ class Message:
 
 
     @staticmethod
-    def fail(*args, **kwargs):
+    def fail(error):
         """
         Print to stderr and exit.
         """
-        Message.eprint(*args, **kwargs)
+        Message.eprint(error)
         sys.exit(1)
 
 
@@ -552,7 +563,7 @@ class Message:
         hint = '[y/N]' if default == 'n' else hint
 
         while True:
-            user_input = input(f'{GREEN}{question} {hint}{NORMAL} ') or default
+            user_input = input(Message.get_styled(f'{question} {hint} ', 'green')) or default
 
             if user_input.lower() in ['y', 'n']:
                 return user_input.lower() == 'y'
@@ -568,7 +579,7 @@ class Message:
         readline.set_startup_hook(lambda: readline.insert_text(default))
 
         try:
-            return input(f'{GREEN}{prompt}{NORMAL}')
+            return input(Message.get_styled(f'{prompt}', 'green'))
         finally:
             readline.set_startup_hook()
 
@@ -901,7 +912,7 @@ class LXC:
         downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
         if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
-            Message.eprint(f'{RED}Downloaded script has unexpected contents. Aborting...{NORMAL}')
+            Message.eprint('Downloaded script has unexpected contents. Aborting...')
             return 1
 
         lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
@@ -935,7 +946,7 @@ class LXC:
 
             subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
         except subprocess.CalledProcessError as e:
-            Message.eprint(f'{RED}Failed to build the list of available images. Aborting...{NORMAL}')
+            Message.eprint('Failed to build the list of available images. Aborting...')
             return e.returncode
 
         return 0
@@ -948,8 +959,7 @@ class GPU:
         Print custom Intel error to stderr and exit.
         """
         extra_msg = 'disable the "gpu_passthrough_intel" setting if the problem persists'
-
-        Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
+        Message.fail(f'ERROR: {error_msg}; {extra_msg}.')
 
     @staticmethod
     def nvidia_fail(error_msg):
@@ -957,8 +967,7 @@ class GPU:
         Print custom NVIDIA error to stderr and exit.
         """
         extra_msg = 'disable the "gpu_passthrough_nvidia" setting if the problem persists'
-
-        Message.fail(f'{RED}ERROR: {error_msg}; {extra_msg}.{NORMAL}')
+        Message.fail(f'ERROR: {error_msg}; {extra_msg}.')
 
 
     @staticmethod
@@ -1308,13 +1317,17 @@ class GPU:
 
         if action == 'uninstall':
             if GPU.is_nvidia_open_driver_installed():
-                print(f'{YELLOW}NVIDIA Proprietary driver not installed... nothing to do.{NORMAL}')
+                print(Message.get_styled(
+                    'NVIDIA Proprietary driver not installed... nothing to do.',
+                    'yellow'
+                ))
+
                 return 0
 
             backup_driver_file = GPU.get_nvidia_open_driver_backup_file()
 
             if not backup_driver_file.is_file():
-                Message.eprint(f'{RED}NVIDIA Open Kernel driver missing.{NORMAL}')
+                Message.eprint('NVIDIA Open Kernel driver missing.')
                 return 1
 
             print('Restoring the NVIDIA Open Kernel driver...')
@@ -1340,7 +1353,11 @@ class GPU:
             return 0
 
         if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
-            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
+            print(Message.get_styled(
+                'NVIDIA Proprietary driver is already installed... nothing to do.',
+                'yellow'
+            ))
+
             return 1
 
         if not GPU.test_nvidia_gpu_exists():
@@ -1349,7 +1366,11 @@ class GPU:
         # Replace the NVIDIA Open Kernel driver with the NVIDIA
         # Proprietary driver when applicable
         if not GPU.is_nvidia_open_driver_installed():
-            print(f'{YELLOW}NVIDIA Proprietary driver is already installed... nothing to do.{NORMAL}')
+            print(Message.get_styled(
+                'NVIDIA Proprietary driver is already installed... nothing to do.',
+                'yellow'
+            ))
+
             return 0
 
         print('Installing the NVIDIA Proprietary driver...')
@@ -1432,7 +1453,7 @@ class Jail:
 
         if warn:
             print()
-            Message.eprint(f'{RED}A Jail with this name, "{name}", already exists.{NORMAL}')
+            Message.eprint(f'A Jail with this name, "{name}", already exists.')
 
         return False
 
@@ -1450,9 +1471,11 @@ class Jail:
         ):
             return True
 
+        warning = Message.get_styled('WARNING: INVALID NAME', 'yellow', True)
+
         Message.dprint(
             f"""
-            {YELLOW}{BOLD}WARNING: INVALID NAME{NORMAL}
+            {warning}
     
             A valid name consists of:
             - allowed characters (alphanumeric, dash, dot)
@@ -1559,9 +1582,11 @@ class Jail:
         try:
             systemd_run = subprocess.run(systemd_command, check=True)
         except subprocess.CalledProcessError as e:
+            error = Message.get_styled(f'Failed to start Jail {self._name}...', 'red')
+
             Message.dprint(
                 f"""
-                {RED}Failed to start Jail {self._name}...{NORMAL}
+                {error}
                 In case of a config error, you may fix it with:
 
                 {SCRIPT_NAME} edit {self._name}
@@ -1645,9 +1670,9 @@ class Jail:
             Message.eprint('Tried to run the following commands inside the Jail:')
             Message.eprint(initial_setup)
             Message.eprint()
-            Message.eprint(f'{RED}{BOLD}Failed to run initial setup...')
+            Message.eprint('Failed to run initial setup...', True)
             Message.eprint(f'You may want to manually run /{initial_setup_file_name} inside the Jail for debugging purposes.')
-            Message.eprint(f'Or stop and remove the Jail and try again.{NORMAL}')
+            Message.eprint('Or stop and remove the Jail and try again.')
 
             self._return_code = e.returncode
             return
@@ -1830,7 +1855,10 @@ class Jail:
             # Read and initialize from STDIN
             if config_path == '-':
                 print('Reading options from config template entered via STDIN.')
-                print(f'{GREEN}Enter the config options on a new line, then press CTRL+D when done.{NORMAL}')
+                print(Message.get_styled(
+                    'Enter the config options on a new line, then press CTRL+D when done.',
+                    'green'
+                ))
 
                 self._config.my_read_string(sys.stdin.read())
 
@@ -1865,7 +1893,7 @@ class Jail:
             """
         )
 
-        input(f'{GREEN}Press Enter to open the text editor.{NORMAL}')
+        input(Message.get_styled('Press Enter to open the text editor.', 'green'))
 
         with tempfile.NamedTemporaryFile(mode='w+t') as fp:
             subprocess.call([System.get_text_editor(), fp.name])
@@ -1991,9 +2019,11 @@ class Jail:
         recommended_prompt = f'Install the recommended image ({config_distro} {config_release} - {variant})?'
 
         if not is_cli_distro and not is_cli_release and not Message.confirm(recommended_prompt, 'y'):
+            warning = Message.get_styled('WARNING: ADVANCED USAGE', 'yellow', True)
+
             Message.dprint(
                 f"""
-                {YELLOW}{BOLD}WARNING: ADVANCED USAGE{NORMAL}
+                {warning}
     
                 You may now choose from a list which distro to install.
                 But not all of them may work with {SCRIPT_NAME} since these images are made for LXC.
@@ -2001,7 +2031,7 @@ class Jail:
                 """
             )
 
-            input(f'{GREEN}Press Enter to continue...{NORMAL}')
+            input(Message.get_styled('Press Enter to continue...', 'green'))
             print()
 
             if not is_config_cloud_variant:
@@ -2018,11 +2048,11 @@ class Jail:
 
             print()
             print('Choose from the DIST column.')
-            self._config.my_set('distro', input(f'{GREEN}Distro:{NORMAL} '))
+            self._config.my_set('distro', input(Message.get_styled('Distro: ', 'green')))
 
             print()
             print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
-            self._config.my_set('release', input(f'{GREEN}Release:{NORMAL} '))
+            self._config.my_set('release', input(Message.get_styled('Release: ', 'green')))
 
         if not is_cli_gpu_passthrough_intel and not self._config.my_getboolean('gpu_passthrough_intel'):
             _ask_and_set('gpu_passthrough_intel', 'Passthrough the Intel GPU (if present)?')
@@ -2034,9 +2064,11 @@ class Jail:
             question = 'Your current config will disable Secure Computing Mode (seccomp). Would you like to enable it instead?'
             self._config.my_set('seccomp', Message.confirm(question, 'n'))
 
+        warning = Message.get_styled('WARNING: CHECK SYNTAX', 'yellow', True)
+
         Message.dprint(
             f"""
-            {YELLOW}{BOLD}WARNING: CHECK SYNTAX{NORMAL}
+            {warning}
     
             You may pass additional flags to systemd-nspawn.
             With incorrect flags the Jail may not start.
@@ -2087,7 +2119,8 @@ class Jail:
             """
         )
 
-        additional_user_args = shlex.split(input(f'{GREEN}Additional Flags:{NORMAL} ') or '')
+        additional_flags = Message.get_styled('Additional Flags: ', 'green')
+        additional_user_args = shlex.split(input(additional_flags) or '')
 
         if additional_user_args:
             print(f'Appending additional systemd-nspawn flags from user input to config template.')
@@ -2282,9 +2315,11 @@ class Jail:
             return 1
 
         if not System.get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
+            warning = Message.get_styled('WARNING: BEWARE OF DATA LOSS', 'yellow', True)
+
             Message.dprint(
                 f"""
-                {YELLOW}{BOLD}WARNING: BEWARE OF DATA LOSS{NORMAL}
+                {warning}
     
                 {SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
                 Storing it on the boot-pool means losing all Jails when updating TrueNAS.
@@ -2386,9 +2421,15 @@ class Jail:
             os_id = System.get_jail_os_info(self._name).get('ID')
 
             if system_name != 'systemd' and os_id and os_id != 'nixos':
+                warning = Message.get_styled('WARNING: DISTRO NOT SUPPORTED', 'yellow', True)
+                usage = Message.get_styled(
+                    f'Using this distro with {SCRIPT_NAME} is NOT recommended.',
+                    is_bold=True
+                )
+
                 Message.dprint(
                     f"""
-                    {YELLOW}{BOLD}WARNING: DISTRO NOT SUPPORTED{NORMAL}
+                    {warning}
     
                     Chosen distro appears not to use systemd...
     
@@ -2401,7 +2442,7 @@ class Jail:
                     Read about the downsides of nsenter:
                     https://github.com/systemd/systemd/issues/12785#issuecomment-503019081
     
-                    {BOLD}Using this distro with {SCRIPT_NAME} is NOT recommended.{NORMAL}
+                    {usage}
                     """
                 )
 
@@ -2590,13 +2631,14 @@ class Jail:
             return 0
 
         print()
-        question = dedent(
+        question = dedent(Message.get_styled(
             f"""
-            {YELLOW}You must restart "{self._name}" for your changes to take effect. 
+            You must restart "{self._name}" for your changes to take effect. 
             
-            Would you like to restart the Jail now?{NORMAL}
-            """
-        ).strip()
+            Would you like to restart the Jail now?
+            """,
+            'yellow'
+        )).strip()
 
         if Message.confirm(question, 'n'):
             print()
@@ -2621,15 +2663,21 @@ class Jail:
         dataset = System.get_zfs_dataset(self._system_path)
 
         if dataset:
-            Message.dprint(
-                f"""
-                {RED}DANGER: THE {BOLD}"{dataset}"{NORMAL}{RED} DATASET IS 
-                GOING TO BE DELETED ALONG WITH ALL ZFS SNAPSHOTS. BACK UP 
-                YOUR DATA BEFORE CONTINUING; PRESS CTRL+C TO ABORT!{NORMAL}
-                """
-            )
+            bolded_dataset = Message.get_styled(f'"{dataset}"', is_bold=True)
 
-        check = input(f'\n{YELLOW}FINAL WARNING: Type "{self._name}" to confirm Jail deletion.\n\n{NORMAL}')
+            Message.dprint(Message.get_styled(
+                f"""
+                DANGER: THE "{bolded_dataset}" DATASET IS 
+                GOING TO BE DELETED ALONG WITH ALL ZFS SNAPSHOTS. BACK UP 
+                YOUR DATA BEFORE CONTINUING; PRESS CTRL+C TO ABORT!
+                """,
+                'red'
+            ))
+
+        check = input(Message.get_styled(
+            f'\nFINAL WARNING: Type "{self._name}" to confirm Jail deletion.\n\n',
+            'yellow'
+        ))
 
         if check != self._name:
             Message.eprint('Wrong name, nothing happened.')
@@ -2662,7 +2710,7 @@ class Jail:
         self._config.parse_config_file(System.get_jail_config_path(self._name))
 
         if not self._config:
-            Message.eprint(f'{RED}Configuration file is missing. Aborting...{NORMAL}')
+            Message.eprint('Configuration file is missing. Aborting...')
             return 1
 
         is_cloud_variant = self._config.my_getboolean('cloud')
@@ -2784,11 +2832,17 @@ class Jail:
         )
 
         if is_cloud_init or initial_setup:
-            print(f'{GREEN}Performing initial setup. Please wait...{NORMAL}')
+            print(Message.get_styled('Performing initial setup. Please wait...', 'green'))
 
             if '--network-bridge' in self._config.my_get('systemd_nspawn_user_args', ''):
-                print(f'{YELLOW}Waiting for networking in the Jail to be ready...')
-                print(f'This may take up to 90 seconds when bridged networking with STP is enabled.{NORMAL}')
+                print(Message.get_styled(
+                    'Waiting for networking in the Jail to be ready...',
+                    'yellow'
+                ))
+                print(Message.get_styled(
+                    'This may take up to 90 seconds when bridged networking with STP is enabled.',
+                    'yellow'
+                ))
 
             print()
 
@@ -3081,7 +3135,7 @@ class Jailmaker:
             allow_abbrev=False
         )
 
-        self._parser.add_argument('--version', action='version', version=__version__)
+        self._parser.add_argument('-v', '--version', action='version', version=__version__)
 
         subparser = self._parser.add_subparsers(
             title='commands',
@@ -3228,7 +3282,10 @@ class Jailmaker:
                     widths[hdr] = max(widths[hdr], len(str(value)), len(str(hdr)))
 
             # Print header
-            print(UNDERLINE + ' '.join(hdr.upper().ljust(widths[hdr]) for hdr in header) + NORMAL)
+            print(Message.get_styled(
+                ' '.join(hdr.upper().ljust(widths[hdr]) for hdr in header),
+                is_underline=True
+            ))
 
             # Print rows
             for obj in list_of_objects:
@@ -3385,11 +3442,16 @@ class Jailmaker:
 
 def main():
     if SCRIPT_PATH.stat().st_uid != 0:
+        fix_it = Message.get_styled(
+            f'Fix it manually with: `sudo chown root {SCRIPT_PATH}`',
+            'yellow'
+        )
+
         Message.fail(dedent(
             f"""
-            {RED}{SCRIPT_NAME} must be owned by root... 
+            {SCRIPT_NAME} must be owned by root... 
             
-            {YELLOW}Fix it manually with: `sudo chown root {SCRIPT_PATH}{NORMAL}`.
+            {fix_it}.
             """
         ))
 
@@ -3399,7 +3461,7 @@ def main():
         jailmaker.show_help()
 
         print()
-        Message.fail(f'{RED}{SCRIPT_NAME} must be run as root.{NORMAL}\n')
+        Message.fail(f'{SCRIPT_NAME} must be run as root.\n')
 
     # Set appropriate permissions (if not already set) for this file,
     # since it's executed as root
