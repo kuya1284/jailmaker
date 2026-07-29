@@ -727,7 +727,8 @@ class System:
         relative_path = System.get_relative_path_in_jailmaker_dir(absolute_path)
         dataset_to_create = System.get_zfs_base_path() / relative_path
 
-        Message.eprint(f'Creating ZFS Dataset "{dataset_to_create}"')
+        print(f'Creating ZFS Dataset "{dataset_to_create}"')
+        print()
 
         # subprocess.CalledProcessError will be caught by create_jail()
         subprocess.run(['zfs', 'create', dataset_to_create], check=True)
@@ -745,6 +746,7 @@ class System:
         dataset_to_remove = System.get_zfs_base_path() / relative_path
 
         Message.eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
+        print()
 
         # subprocess.CalledProcessError will be caught by create_jail()
         subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
@@ -888,7 +890,8 @@ class LXC:
         jail_rootfs_path=None,
         distro=None,
         release=None,
-        is_cloud_variant=False
+        is_cloud_variant=False,
+        is_return=False
     ):
         """
         Fetches the Jip-Hop LXC download script and executes it to
@@ -912,15 +915,19 @@ class LXC:
         downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
         if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
+            if is_return:
+                return None
+
             Message.eprint('Downloaded script has unexpected contents. Aborting...')
             return 1
 
         lxc_cloud_variant = ['--variant=cloud'] if is_cloud_variant else []
 
-        if None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
+        if is_return or None in [jail_name, jail_path, jail_rootfs_path, distro, release]:
             # List images
             lxc_download = [lxc_download_script, '--list', f'--arch={arch}'] + lxc_cloud_variant
             lxc_list = subprocess.Popen(lxc_download, stdout=subprocess.PIPE, env=env_vars)
+            distros = {}
 
             for line in iter(lxc_list.stdout.readline, b''):
                 line = line.decode().strip()
@@ -931,7 +938,17 @@ class LXC:
                 if not re.match(exclude, line):
                     print(line)
 
-            return lxc_list.wait()
+                    if line and not line.startswith(('---', 'DIST', 'Downloading')):
+                        row = line.split()
+                        distro = row[0]
+                        release = row[1]
+
+                        if distro not in distros:
+                            distros[distro] = []
+
+                        distros[distro].append(release)
+
+            return distros if is_return else lxc_list.wait()
 
         try:
             lxc_download = [
@@ -946,10 +963,13 @@ class LXC:
 
             subprocess.run(lxc_download + lxc_cloud_variant, check=True, env=env_vars)
         except subprocess.CalledProcessError as e:
+            if is_return:
+                return None
+
             Message.eprint('Failed to build the list of available images. Aborting...')
             return e.returncode
 
-        return 0
+        return None if is_return else 0
 
 
 class GPU:
@@ -1910,7 +1930,7 @@ class Jail:
         will replace the default options.
         """
         is_user_override = False
-        is_start_now = create_options.pop('start')
+        is_start_now = create_options.pop('start', False)
         is_cli_cloud_variant = create_options.get('cloud') is not None
         is_cli_distro = create_options.get('distro') is not None
         is_cli_release = create_options.get('release') is not None
@@ -2043,16 +2063,39 @@ class Jail:
                 is_config_cloud_variant = self._config.my_getboolean('cloud', False)
                 print()
 
-            if LXC.get_images(is_cloud_variant=is_config_cloud_variant) != 0:
-                sys.exit(1)
+            distros = LXC.get_images(is_cloud_variant=is_config_cloud_variant, is_return=True)
 
-            print()
-            print('Choose from the DIST column.')
-            self._config.my_set('distro', input(Message.get_styled('Distro: ', 'green')))
+            if not distros:
+                Message.fail('Failed to get the list of available images. Aborting...')
 
-            print()
-            print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
-            self._config.my_set('release', input(Message.get_styled('Release: ', 'green')))
+            distro = None
+            release = None
+
+            while distro not in distros:
+                print()
+                print('Choose from the DIST column.')
+                distro = input(Message.get_styled('Distro: ', 'green'))
+
+                if distro not in distros:
+                    print()
+                    Message.eprint('Please enter a valid Distro.')
+                    continue
+
+                self._config.my_set('distro', distro)
+
+            releases = distros[distro]
+
+            while release not in releases:
+                print()
+                print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
+                release = input(Message.get_styled('Release: ', 'green'))
+
+                if release not in releases or (not releases and release != 'ARCH'):
+                    print()
+                    Message.eprint(f'Please enter a valid {distro} Release.')
+                    continue
+
+                self._config.my_set('release', release)
 
         if not is_cli_gpu_passthrough_intel and not self._config.my_getboolean('gpu_passthrough_intel'):
             _ask_and_set('gpu_passthrough_intel', 'Passthrough the Intel GPU (if present)?')
@@ -2210,7 +2253,6 @@ class Jail:
             Message.eprint(f'Cleaning up: {self._system_path}.')
 
             System.remove_zfs_dataset(self._system_path)
-            print()
             return
 
         # Workaround for shutil.rmtree() FileNotFoundError race
@@ -3174,7 +3216,7 @@ class Jailmaker:
         kwargs['epilog'] = Message.DISCLAIMER
         kwargs['exit_on_error'] = False
 
-        func = kwargs.pop('func')
+        func = kwargs.pop('func', None)
         parser = subparser.add_parser(**kwargs)
         parser.set_defaults(func=func)
 
@@ -3188,7 +3230,7 @@ class Jailmaker:
         )
 
         for params in options_or_positional_args:
-            name_or_flags = params.pop('name_or_flags')
+            name_or_flags = params.pop('name_or_flags', None)
 
             if isinstance(name_or_flags, list):
                 parser.add_argument(*name_or_flags, **params)
@@ -3432,10 +3474,13 @@ class Jailmaker:
         args = vars(self._parser.parse_args(args_to_parse))
 
         # Clean the args
-        args.pop('help')
+        args.pop('help', None)
         args.pop('command', None)
         args.pop('is_split_args', None)
-        func = args.pop('func')
+        func = args.pop('func', None)
+
+        if not func:
+            Message.fail(f'No function defined for {command}')
 
         sys.exit(func(**args))
 
