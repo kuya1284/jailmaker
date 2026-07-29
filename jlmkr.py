@@ -38,7 +38,34 @@ from pathlib import Path
 from textwrap import dedent
 from threading import Thread, Event
 
-DEFAULT_CONFIG = """
+# Use mostly default settings for systemd-nspawn but with systemd-run
+# instead of a service file:
+# <https://github.com/systemd/systemd/blob/main/units/systemd-nspawn%40.service.in>
+#
+# Use TasksMax=infinity since this is what Docker does:
+# <https://github.com/docker/engine/blob/master/contrib/init/systemd/docker.service>
+#
+# Use SYSTEMD_NSPAWN_LOCK=0; otherwise Jail won't start after a shutdown
+#
+# Would give "directory tree currently busy" error and I'd have to run
+# `rm /run/systemd/nspawn/locks/*` and remove the .lck file from
+# jail_path
+#
+# Disabling locking isn't a big deal as systemd-nspawn will prevent
+# starting a container with the same name anyway: as long as Jails are
+# being started using this script, it won't be possible to start the
+# same Jail twice
+#
+# Always add --bind-ro=/sys/module to make lsmod happy
+# <https://manpages.debian.org/bookworm/manpages/sysfs.5.en.html>
+
+class KeyValueParser(configparser.ConfigParser):
+    # Used in parser getters to indicate the default behavior when a
+    # specific option is not found, which is needed to ensure `None` as a
+    # valid fallback value.
+    _UNSET = object()
+
+    DEFAULT_CONFIG = """
 # Toggle the startup flag to control the Jails that should be started 
 # when the host OS boots up 
 startup=0
@@ -153,48 +180,6 @@ systemd_nspawn_default_args=
   --quiet
   --keep-unit
 """
-
-# Use mostly default settings for systemd-nspawn but with systemd-run
-# instead of a service file:
-# <https://github.com/systemd/systemd/blob/main/units/systemd-nspawn%40.service.in>
-#
-# Use TasksMax=infinity since this is what Docker does:
-# <https://github.com/docker/engine/blob/master/contrib/init/systemd/docker.service>
-#
-# Use SYSTEMD_NSPAWN_LOCK=0; otherwise Jail won't start after a shutdown
-#
-# Would give "directory tree currently busy" error and I'd have to run
-# `rm /run/systemd/nspawn/locks/*` and remove the .lck file from
-# jail_path
-#
-# Disabling locking isn't a big deal as systemd-nspawn will prevent
-# starting a container with the same name anyway: as long as Jails are
-# being started using this script, it won't be possible to start the
-# same Jail twice
-#
-# Always add --bind-ro=/sys/module to make lsmod happy
-# <https://manpages.debian.org/bookworm/manpages/sysfs.5.en.html>
-
-# FIXME:  Move some of these constants to their respective classes below
-DOWNLOAD_SCRIPT_DIGEST = '645ba65a8846a2f402fc8bd870029b95fbcd3128e3046cd55642d577652cb0a0'
-DOWNLOAD_SCRIPT_URL = 'https://raw.githubusercontent.com/Jip-Hop/lxc/b24d2d45b3875b013131b480e61c93b6fb8ea70c/templates/lxc-download.in'
-MULTIARCH_ROOT_PATH = '/usr/lib/x86_64-linux-gnu'
-SYSEXT_PATH = '/usr/share/truenas/sysext-extensions'
-SCRIPT_PATH = Path(__file__).resolve()
-SCRIPT_NAME = SCRIPT_PATH.name
-SCRIPT_DIR_PATH = SCRIPT_PATH.parent
-JAILS_DIR_PATH = SCRIPT_DIR_PATH / 'jails'
-JAIL_CONFIG_NAME = 'config'
-JAIL_ROOTFS_NAME = 'rootfs'
-SHORTNAME = 'jlmkr'
-VERSION_GOLDEYE = '25.10'
-
-
-class KeyValueParser(configparser.ConfigParser):
-    # Used in parser getters to indicate the default behavior when a
-    # specific option is not found, which is needed to ensure `None` as a
-    # valid fallback value.
-    _UNSET = object()
 
     """
     Simple comment preserving parser based on ConfigParser. Reads a file
@@ -402,7 +387,7 @@ class KeyValueParser(configparser.ConfigParser):
     def init_defaults(self):
         # Read default config to fall back to default values for keys
         # not found in the jail_config_path file
-        self.read_default_string(DEFAULT_CONFIG)
+        self.read_default_string(self.DEFAULT_CONFIG)
 
 
     def parse_config_file(self, jail_config_path):
@@ -585,6 +570,10 @@ class Message:
 
 
 class System:
+    MULTIARCH_ROOT_PATH = '/usr/lib/x86_64-linux-gnu'
+    SYSEXT_PATH = '/usr/share/truenas/sysext-extensions'
+    VERSION_GOLDEYE = '25.10'
+
     @staticmethod
     def get_truenas_version():
         """
@@ -656,22 +645,22 @@ class System:
 
     @staticmethod
     def get_relative_path_in_jailmaker_dir(absolute_path):
-        return absolute_path.relative_to(SCRIPT_DIR_PATH)
+        return absolute_path.relative_to(Jailmaker.SCRIPT_DIR_PATH)
 
 
     @staticmethod
     def get_jail_path(jail_name):
-        return JAILS_DIR_PATH / jail_name
+        return Jailmaker.JAILS_DIR_PATH / jail_name
 
 
     @staticmethod
     def get_jail_config_path(jail_name):
-        return System.get_jail_path(jail_name) / JAIL_CONFIG_NAME
+        return System.get_jail_path(jail_name) / Jail.JAIL_CONFIG_NAME
 
 
     @staticmethod
     def get_jail_rootfs_path(jail_name):
-        return System.get_jail_path(jail_name) /  JAIL_ROOTFS_NAME
+        return System.get_jail_path(jail_name) /  Jail.JAIL_ROOTFS_NAME
 
 
     @staticmethod
@@ -706,7 +695,7 @@ class System:
         """
         Get ZFS dataset path for Jailmaker directory.
         """
-        zfs_base_path = System.get_zfs_dataset(SCRIPT_DIR_PATH)
+        zfs_base_path = System.get_zfs_dataset(Jailmaker.SCRIPT_DIR_PATH)
 
         if not zfs_base_path:
             Message.fail('Failed to get dataset path for Jailmaker directory.')
@@ -883,6 +872,9 @@ class Downloader:
 
 
 class LXC:
+    DOWNLOAD_SCRIPT_DIGEST = '645ba65a8846a2f402fc8bd870029b95fbcd3128e3046cd55642d577652cb0a0'
+    DOWNLOAD_SCRIPT_URL = 'https://raw.githubusercontent.com/Jip-Hop/lxc/b24d2d45b3875b013131b480e61c93b6fb8ea70c/templates/lxc-download.in'
+
     @staticmethod
     def get_images(
         jail_name=None,
@@ -898,7 +890,7 @@ class LXC:
         return a list available images to create Jails from.
         """
         arch = 'amd64'
-        lxc_dir = Path(f'{SCRIPT_DIR_PATH}/.lxc')
+        lxc_dir = Path(f'{Jailmaker.SCRIPT_DIR_PATH}/.lxc')
         lxc_cache = lxc_dir / 'cache'
         lxc_download_script = lxc_dir / 'lxc-download.sh'
         env_vars = {'LXC_CACHE_PATH': str(lxc_cache)}
@@ -912,9 +904,9 @@ class LXC:
 
         # Get the LXC download script if not present locally (or when
         # the hash doesn't match)
-        downloader = Downloader(DOWNLOAD_SCRIPT_URL, lxc_download_script)
+        downloader = Downloader(LXC.DOWNLOAD_SCRIPT_URL, lxc_download_script)
 
-        if not downloader.get_and_validate(DOWNLOAD_SCRIPT_DIGEST):
+        if not downloader.get_and_validate(LXC.DOWNLOAD_SCRIPT_DIGEST):
             if is_return:
                 return None
 
@@ -1081,7 +1073,7 @@ class GPU:
         """
         # Short-circuit because TrueNAS CE versions below Goldeye
         # already include the NVIDIA Proprietary driver
-        if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+        if parse_version(System.get_truenas_version()) < parse_version(System.VERSION_GOLDEYE):
             return False
 
         # Was the Open Kernel driver already replaced with the
@@ -1121,7 +1113,7 @@ class GPU:
         """
         os_version = System.get_truenas_version()
 
-        return Path(f'{SYSEXT_PATH}/nvidia-open-truenas-{os_version}.raw')
+        return Path(f'{System.SYSEXT_PATH}/nvidia-open-truenas-{os_version}.raw')
 
 
     @staticmethod
@@ -1129,7 +1121,7 @@ class GPU:
         """
         Returns the NVIDIA Proprietary driver file as a Path object.
         """
-        return Path(f'{SYSEXT_PATH}/nvidia.raw')
+        return Path(f'{System.SYSEXT_PATH}/nvidia.raw')
 
 
     @staticmethod
@@ -1205,7 +1197,7 @@ class GPU:
         gets upgraded because the Proprietary driver will get replaced
         with the latest Open Kernel driver.
         """
-        sysext_dir = Path(SYSEXT_PATH)
+        sysext_dir = Path(System.SYSEXT_PATH)
 
         for back_up_file in list(sysext_dir.glob('nvidia-open-truenas*.raw')):
             ext_version = re.search(r'nvidia-open-truenas-([\d.]+).raw', str(back_up_file))
@@ -1372,7 +1364,7 @@ class GPU:
 
             return 0
 
-        if parse_version(System.get_truenas_version()) < parse_version(VERSION_GOLDEYE):
+        if parse_version(System.get_truenas_version()) < parse_version(System.VERSION_GOLDEYE):
             print(Message.get_styled(
                 'NVIDIA Proprietary driver is already installed... nothing to do.',
                 'yellow'
@@ -1458,6 +1450,9 @@ class GPU:
 
 
 class Jail:
+    JAIL_CONFIG_NAME = 'config'
+    JAIL_ROOTFS_NAME = 'rootfs'
+
     def __init__(self, name=None):
         self._name = name
         self._return_code = 0
@@ -1609,7 +1604,7 @@ class Jail:
                 {error}
                 In case of a config error, you may fix it with:
 
-                {SCRIPT_NAME} edit {self._name}
+                {Jailmaker.SCRIPT_NAME} edit {self._name}
                 """,
                 True
             )
@@ -1749,7 +1744,7 @@ class Jail:
         Enables NVIDIA GPU passthrough from the host to the Jail.
         """
         jail_rootfs_path = System.get_jail_rootfs_path(self._name)
-        ld_config_file = jail_rootfs_path / f'etc/ld.so.conf.d/{SHORTNAME}-nvidia.conf'
+        ld_config_file = jail_rootfs_path / f'etc/ld.so.conf.d/{Jailmaker.SHORTNAME}-nvidia.conf'
 
         # Should the config file be deleted, if it was created when
         # passthrough was previously enabled?
@@ -1820,7 +1815,7 @@ class Jail:
 
             parent_dir = str(Path(file_path).parent)
 
-            if parent_dir == MULTIARCH_ROOT_PATH:
+            if parent_dir == System.MULTIARCH_ROOT_PATH:
                 # Mount library files that are directly in the root
                 # Multiarch path
                 nvidia_mounts.add(f'--bind-ro={file_path}')
@@ -1982,11 +1977,11 @@ class Jail:
         if not is_user_override:
             Message.dprint(
                 f"""
-                HINT: Run `{SCRIPT_NAME} create` without jail_name for an interactive 
+                HINT: Run `{Jailmaker.SCRIPT_NAME} create` without jail_name for an interactive 
                 config; or use CLI args to override the default and/or template 
                 options. 
                 
-                For more info, run: `{SCRIPT_NAME} create --help`
+                For more info, run: `{Jailmaker.SCRIPT_NAME} create --help`
                 """
             )
 
@@ -2046,7 +2041,7 @@ class Jail:
                 {warning}
     
                 You may now choose from a list which distro to install.
-                But not all of them may work with {SCRIPT_NAME} since these images are made for LXC.
+                But not all of them may work with {Jailmaker.SCRIPT_NAME} since these images are made for LXC.
                 Distros based on systemd probably work (e.g. Ubuntu, Arch Linux and Rocky Linux).
                 """
             )
@@ -2177,7 +2172,7 @@ class Jail:
 
         Message.dprint(
             f"""
-            The `{SCRIPT_NAME} startup` command can automatically start a 
+            The `{Jailmaker.SCRIPT_NAME} startup` command can automatically start a 
             selection of Jails. This comes in handy when you want to 
             automatically start multiple Jails after booting TrueNAS CE 
             (e.g. from a Post Init Script).
@@ -2185,7 +2180,7 @@ class Jail:
         )
 
         if not is_cli_startup and not self._config.my_getboolean('startup'):
-            question = f'Do you want to start this Jail with the following startup command?: {SCRIPT_NAME} startup?'
+            question = f'Do you want to start this Jail with the following startup command?: {Jailmaker.SCRIPT_NAME} startup?'
             self._config.my_set('startup', Message.confirm(question, 'n'))
             print()
 
@@ -2343,30 +2338,30 @@ class Jail:
         """
         print(Message.DISCLAIMER)
 
-        if SCRIPT_DIR_PATH.name != 'jailmaker':
+        if Jailmaker.SCRIPT_DIR_PATH.name != 'jailmaker':
             Message.dprint(
                 f"""
-                {SCRIPT_NAME} needs to create files.
+                {Jailmaker.SCRIPT_NAME} needs to create files.
                 Currently it can not decide if it is safe to create files in:
-                {SCRIPT_DIR_PATH}
-                Please create a dedicated dataset called "jailmaker", store {SCRIPT_NAME} there and try again.
+                {Jailmaker.SCRIPT_DIR_PATH}
+                Please create a dedicated dataset called "jailmaker", store {Jailmaker.SCRIPT_NAME} there and try again.
                 """,
                 True
             )
 
             return 1
 
-        if not System.get_mount_point(SCRIPT_DIR_PATH).is_relative_to('/mnt'):
+        if not System.get_mount_point(Jailmaker.SCRIPT_DIR_PATH).is_relative_to('/mnt'):
             warning = Message.get_styled('WARNING: BEWARE OF DATA LOSS', 'yellow', True)
 
             Message.dprint(
                 f"""
                 {warning}
     
-                {SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
+                {Jailmaker.SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
                 Storing it on the boot-pool means losing all Jails when updating TrueNAS.
                 Jails will be stored under:
-                {SCRIPT_DIR_PATH}
+                {Jailmaker.SCRIPT_DIR_PATH}
                 """
             )
 
@@ -2386,19 +2381,19 @@ class Jail:
         # finalized; otherwise the wrong directory may be affected
         try:
             # Create the dir or dataset where to store the Jails
-            if not JAILS_DIR_PATH.exists():
-                if System.get_zfs_dataset(SCRIPT_DIR_PATH):
+            if not Jailmaker.JAILS_DIR_PATH.exists():
+                if System.get_zfs_dataset(Jailmaker.SCRIPT_DIR_PATH):
                     # Creating "jails" dataset if "jailmaker" is a ZFS
                     # dataset
-                    System.create_zfs_dataset(JAILS_DIR_PATH)
+                    System.create_zfs_dataset(Jailmaker.JAILS_DIR_PATH)
                 else:
-                    JAILS_DIR_PATH.mkdir(parents=True, exist_ok=True)
+                    Jailmaker.JAILS_DIR_PATH.mkdir(parents=True, exist_ok=True)
 
-                JAILS_DIR_PATH.chmod(0o755)
+                Jailmaker.JAILS_DIR_PATH.chmod(0o755)
 
             # Creating a dataset for the Jail if the Jails dir is a
             # dataset
-            if System.get_zfs_dataset(JAILS_DIR_PATH):
+            if System.get_zfs_dataset(Jailmaker.JAILS_DIR_PATH):
                 System.create_zfs_dataset(self._system_path)
 
             jail_config_path = System.get_jail_config_path(self._name)
@@ -2465,7 +2460,7 @@ class Jail:
             if system_name != 'systemd' and os_id and os_id != 'nixos':
                 warning = Message.get_styled('WARNING: DISTRO NOT SUPPORTED', 'yellow', True)
                 usage = Message.get_styled(
-                    f'Using this distro with {SCRIPT_NAME} is NOT recommended.',
+                    f'Using this distro with {Jailmaker.SCRIPT_NAME} is NOT recommended.',
                     is_bold=True
                 )
 
@@ -2638,7 +2633,7 @@ class Jail:
         Shows the log file of the Jail with given name.
         """
         try:
-            journalctl = ['journalctl', '-u', f'{SHORTNAME}-{self._name}', *args]
+            journalctl = ['journalctl', '-u', f'{Jailmaker.SHORTNAME}-{self._name}', *args]
             journalctl = subprocess.run(journalctl, check=True)
         except subprocess.CalledProcessError as e:
             return e.returncode
@@ -2760,14 +2755,14 @@ class Jail:
         is_seccomp = self._config.my_getboolean('seccomp')
 
         systemd_run_extra_args = [
-            f'--unit={SHORTNAME}-{self._name}',
+            f'--unit={Jailmaker.SHORTNAME}-{self._name}',
             f'--working-directory={self._system_path}',
             f'--description=My nspawn Jail {self._name} [created with Jailmaker]',
         ]
 
         systemd_nspawn_extra_args = [
             f'--machine={self._name}',
-            f'--directory={JAIL_ROOTFS_NAME}',
+            f'--directory={self.JAIL_ROOTFS_NAME}',
         ]
 
         # The systemd-nspawn manual explicitly mentions:
@@ -2974,6 +2969,12 @@ class Jail:
 
 
 class Jailmaker:
+    SCRIPT_PATH = Path(__file__).resolve()
+    SCRIPT_NAME = SCRIPT_PATH.name
+    SCRIPT_DIR_PATH = SCRIPT_PATH.parent
+    JAILS_DIR_PATH = SCRIPT_DIR_PATH / 'jails'
+    SHORTNAME = 'jlmkr'
+
     _JAIL_NAME_HELP = {
         'name_or_flags': 'jail_name',
         'help': 'Name of the Jail'
@@ -3015,7 +3016,7 @@ class Jailmaker:
                     },
                     {
                         'name_or_flags': '--startup',
-                        'help': f'Start this Jail when running: {SCRIPT_NAME} startup',
+                        'help': f'Start this Jail when running: {Jailmaker.SCRIPT_NAME} startup',
                         'type': int,
                         'choices': [0, 1],
                     },
@@ -3252,7 +3253,7 @@ class Jailmaker:
     @staticmethod
     def _get_all_names():
         try:
-            return [jail_dir.name for jail_dir in JAILS_DIR_PATH.iterdir()]
+            return [jail_dir.name for jail_dir in Jailmaker.JAILS_DIR_PATH.iterdir()]
         except FileNotFoundError:
             return []
 
@@ -3486,31 +3487,31 @@ class Jailmaker:
 
 
 def main():
-    if SCRIPT_PATH.stat().st_uid != 0:
+    jailmaker = Jailmaker()
+
+    if jailmaker.SCRIPT_PATH.stat().st_uid != 0:
         fix_it = Message.get_styled(
-            f'Fix it manually with: `sudo chown root {SCRIPT_PATH}`',
+            f'Fix it manually with: `sudo chown root {jailmaker.SCRIPT_PATH}`',
             'yellow'
         )
 
         Message.fail(dedent(
             f"""
-            {SCRIPT_NAME} must be owned by root... 
+            {jailmaker.SCRIPT_NAME} must be owned by root... 
             
             {fix_it}.
             """
         ))
 
-    jailmaker = Jailmaker()
-
     if os.getuid() != 0:
         jailmaker.show_help()
 
         print()
-        Message.fail(f'{SCRIPT_NAME} must be run as root.\n')
+        Message.fail(f'{jailmaker.SCRIPT_NAME} must be run as root.\n')
 
     # Set appropriate permissions (if not already set) for this file,
     # since it's executed as root
-    SCRIPT_PATH.chmod(0o760)
+    jailmaker.SCRIPT_PATH.chmod(0o760)
 
     jailmaker.show_help_on_misuse()
     jailmaker.run()
