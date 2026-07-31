@@ -76,6 +76,16 @@ startup=0
 # changed
 cloud=0
 
+# Timeout in seconds for the initial setup; this should be increased to 
+# a higher value if you plan your setup defined in cloud_init or 
+# initial_setup may take a while (i.e. if it exceeds 90 seconds). For 
+# example, if you plan to install/upgrade several OS packages and/or 
+# install and launch Docker containers during your initial setup, then 
+# it would be a good idea to increase the timeout 300 seconds or higher.
+# Your Internet bandwidth could also be a factor that will help 
+# determine an appropriate value.
+initial_setup_timeout=90
+
 # Set a custom internal hostname inside the Jail or leave empty to 
 # automatically use the Jail's name for the hostname
 hostname=
@@ -101,30 +111,6 @@ gpu_passthrough_nvidia=0
 # Ensure to change eno1/br1 to the interface name you want to use
 # To allow syscalls required by docker add: --system-call-filter='add_key keyctl bpf'
 systemd_nspawn_user_args=
-
-# Specify command/script to run IN THE JAIL on the first start using 
-# cloud-init for Linux distros that support it. Useful to install  
-# packages on top of the base rootfs. This can be used in lieu of  
-# initial_setup and some commands in pre_start_hook. Requires cloud=1.
-# See https://cloudinit.readthedocs.io/en/latest/reference/examples.html
-cloud_init=
-# cloud_init=
-#   #cloud-config
-#   
-#   # Set timezone
-#   timezone: America/Los_Angeles
-# 
-#   # Enable docker sysctl values
-#   write_files:
-#     - path: /etc/sysctl.d/20-docker.conf
-#       content: |
-#         net.ipv4.conf.all.forwarding=1
-#         net.bridge.bridge-nf-call-iptables=1
-#         net.bridge.bridge-nf-call-ip6tables=1
-#   
-#   # Upgrade existing packages
-#   package_update: true
-#   package_upgrade: true
 
 # Specify command/script to run on the HOST before starting the Jail. 
 # For example, load kernel modules and config kernel settings. Some of
@@ -160,6 +146,30 @@ post_stop_hook=
 # distros that support cloud-init.
 initial_setup=
 # initial_setup=bash -c 'apt-get update && apt-get -y upgrade'
+
+# Specify command/script to run IN THE JAIL on the first start using 
+# cloud-init for Linux distros that support it. Useful to install  
+# packages on top of the base rootfs. This can be used in lieu of  
+# initial_setup and some commands in pre_start_hook. Requires cloud=1.
+# See https://cloudinit.readthedocs.io/en/latest/reference/examples.html
+cloud_init=
+# cloud_init=
+#   #cloud-config
+#   
+#   # Set timezone
+#   timezone: America/Los_Angeles
+# 
+#   # Enable docker sysctl values
+#   write_files:
+#     - path: /etc/sysctl.d/20-docker.conf
+#       content: |
+#         net.ipv4.conf.all.forwarding=1
+#         net.bridge.bridge-nf-call-iptables=1
+#         net.bridge.bridge-nf-call-ip6tables=1
+#   
+#   # Upgrade existing packages
+#   package_update: true
+#   package_upgrade: true
 
 # Usually no need to change systemd_run_default_args
 systemd_run_default_args=
@@ -1954,9 +1964,13 @@ class Jail:
         """
         is_user_override = False
         is_start_now = create_options.pop('start', False)
+        initial_setup_timeout = create_options.pop('timeout', None)
         is_cli_cloud_variant = create_options.get('cloud') is not None
         is_cli_distro = create_options.get('distro') is not None
         is_cli_release = create_options.get('release') is not None
+
+        if initial_setup_timeout:
+            self._config.my_set('initial_setup_timeout', initial_setup_timeout)
 
         if is_cli_distro and not is_cli_release:
             Message.fail('You must specify the --release when using --distro.')
@@ -2803,6 +2817,7 @@ class Jail:
         is_cloud_variant = self._config.my_getboolean('cloud')
         hostname = self._config.my_get('hostname')
         is_seccomp = self._config.my_getboolean('seccomp')
+        initial_setup_timeout = self._config.my_get('initial_setup_timeout')
 
         systemd_run_extra_args = [
             f'--unit={Jailmaker.SHORTNAME}-{self._name}',
@@ -2898,6 +2913,10 @@ class Jail:
             # executing everything in "initial_setup" or when cloud-init
             # has finished initializing the Jail
             systemd_nspawn_extra_args += ['--notify-ready=yes']
+
+            # Set the custom timeout for the initial setup when needed
+            if initial_setup_timeout:
+                systemd_run_extra_args += [f'--property=TimeoutStartSec={initial_setup_timeout}']
 
         start_command = [
             'systemd-run',
@@ -3040,6 +3059,11 @@ class Jailmaker:
                 'split_args': True,
                 'options_or_positional_args': [
                     self._JAIL_NAME_HELP | {'nargs': '?'},
+                    {
+                        'name_or_flags': '--timeout',
+                        'help': 'Timeout in seconds for the initial setup; defaults to 90 seconds if omitted',
+                        'type': int,
+                    },
                     {
                         'name_or_flags': '--cloud',
                         'help': 'Install cloud variant of the Linux distribution; allows the Jail to be provisioned using cloud-init; requires --distro and --release',
