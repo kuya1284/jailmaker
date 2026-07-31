@@ -1506,7 +1506,7 @@ class Jail:
 
         if warn:
             print()
-            Message.eprint(f'A Jail with this name, "{name}", already exists.')
+            Message.eprint(f'Jail with this name "{name}" already exists.')
 
         return False
 
@@ -2385,6 +2385,14 @@ class Jail:
         print(hosts.strip(), file=hosts_file.open('w'))
 
 
+    def _is_jail_exists(self):
+        if self._is_name_available(self._name, False):
+            Message.eprint(f'Jail with name "{self._name}" does not exist.')
+            return False
+
+        return True
+
+
     def create(self, **create_options):
         """
         Creates a new Jail.
@@ -2686,6 +2694,9 @@ class Jail:
         Shows the status of the systemd service wrapping the Jail with
         the given name.
         """
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
+            return 1
+
         try:
             machinectl = subprocess.run(['machinectl', 'status', self._name, *args], check=True)
         except subprocess.CalledProcessError as e:
@@ -2698,6 +2709,9 @@ class Jail:
         """
         Shows the log file of the Jail with given name.
         """
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
+            return 1
+
         try:
             journalctl = ['journalctl', '-u', f'{Jailmaker.SHORTNAME}-{self._name}', *args]
             journalctl = subprocess.run(journalctl, check=True)
@@ -2711,15 +2725,10 @@ class Jail:
         """
         Edit Jail with given name.
         """
-        if not self._is_valid_name_or_hostname(self._name):
-            return 1
-
-        if self._is_name_available(self._name, False):
-            Message.eprint(f'A Jail with name {self._name} does not exist.')
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
             return 1
 
         jail_config_file = System.get_jail_config_path(self._name)
-
         old_config = jail_config_file.read_text()
 
         try:
@@ -2755,11 +2764,7 @@ class Jail:
         """
         Remove Jail with given name.
         """
-        if not self._is_valid_name_or_hostname(self._name):
-            return 1
-
-        if self._is_name_available(self._name, False):
-            Message.eprint(f'A Jail with name {self._name} does not exist.')
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
             return 1
 
         self._set_system_path()
@@ -2801,6 +2806,9 @@ class Jail:
         """
         Starts Jail with given name.
         """
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
+            return 1
+
         if self._is_running():
             Message.eprint(f'Skipped starting Jail {self._name}. It appears to be running already...')
             return 0
@@ -2979,6 +2987,9 @@ class Jail:
         """
         Stop Jail with given name and wait until stopped.
         """
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
+            return 1
+
         if not self._is_running():
             return 0
 
@@ -3017,6 +3028,9 @@ class Jail:
         """
         Opens a shell in the Jail with given name.
         """
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
+            return 1
+
         try:
             machinectl = subprocess.run(['machinectl', 'shell', self._name, *args], check=True)
         except subprocess.CalledProcessError as e:
@@ -3030,6 +3044,9 @@ class Jail:
         Executes a command in the Jail with given name and returns the
         return code
         """
+        if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
+            return 1
+
         try:
             systemd_run = self._exec_command(cmd)
         except subprocess.CalledProcessError as e:
