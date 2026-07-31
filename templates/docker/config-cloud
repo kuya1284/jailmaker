@@ -1,0 +1,154 @@
+# Toggle the startup flag to control the Jails that should be started
+# when the host OS boots up
+startup=0
+
+# Toggle cloud-init; this setting will be used to determine the Linux
+# variant to download when creating a new Jail, as well as to determine
+# how the hostname should be initialized/updated whenever the setting is
+# changed
+cloud=1
+
+# Timeout in seconds for the initial setup; this should be increased to
+# a higher value if you plan your setup defined in cloud_init or
+# initial_setup may take a while (i.e. if it exceeds 90 seconds). For
+# example, if you plan to install/upgrade several OS packages and/or
+# install and launch Docker containers during your initial setup, then
+# it would be a good idea to increase the timeout 300 seconds or higher.
+# Your Internet bandwidth could also be a factor that will help
+# determine an appropriate value.
+initial_setup_timeout=120
+
+# Set a custom internal hostname inside the jail or leave empty to
+# automatically use the jail's name for the hostname
+hostname=
+
+# Enable or disable Secure Computing Mode (seccomp); disabling seccomp
+# filtering improves performance but at the expense of security
+seccomp=1
+
+# Linux Distro and release to use when creating a new Jail
+distro=debian
+release=bookworm
+
+# Intel and NVIDIA GPU passthrough settings
+gpu_passthrough_intel=0
+gpu_passthrough_nvidia=0
+
+# Use bridge networking to provide an isolated network namespace,
+# so Docker can manage firewall rules
+# Alternatively use --network-macvlan=eno1 instead of --network-bridge
+# Ensure to change eno1/br1 to the interface name you want to use
+# You may want to add additional options here, e.g. bind mounts
+systemd_nspawn_user_args=
+    --network-bridge=br1
+    --resolv-conf=bind-host
+    --system-call-filter='add_key keyctl bpf'
+
+# Script to run on the HOST before starting the jail
+# Load kernel module and config kernel settings required for Docker
+pre_start_hook=
+    #!/usr/bin/bash
+    set -euo pipefail
+    echo 'PRE_START_HOOK'
+    modprobe br_netfilter
+
+# Configure networking and install Docker (NVIDIA Container Toolkit if
+# gpu_passthrough_nvidia=1) inside the jail using cloud-init.
+# The #cloud-config is a required first-ine header and must not be
+# removed below. To use cloud_init, cloud=1 is required.
+#
+# See https://cloudinit.readthedocs.io/en/latest/reference/examples.html
+cloud_init=
+    #cloud-config
+
+    # Set timezone
+    timezone: America/Los_Angeles
+
+    # Enable Docker sysctl values
+    write_files:
+      - path: /etc/sysctl.d/20-docker.conf
+        content: |
+          net.ipv4.conf.all.forwarding=1
+          net.bridge.bridge-nf-call-iptables=1
+          net.bridge.bridge-nf-call-ip6tables=1
+
+    # Upgrade existing packages
+    package_update: true
+    package_upgrade: true
+
+    # Install OpenSSH and dependencies that will be used by various
+    # scripts, as well as Docker dependencies
+    packages:
+      - ca-certificates
+      - curl
+
+    # Sample user group
+    groups:
+      - mygroup
+
+    # Sample user
+    users:
+      - name: myuser
+        primary_group: myuser
+        groups: sudo, mygroup
+        homedir: /home/myuser
+        shell: /bin/bash
+        gecos: ''
+
+    # Sample default password that must be changed on initial log in
+    ssh_pwauth: true
+    chpasswd:
+      users:
+        - name: myuser
+          password: ChangeMe!
+          type: text
+
+    runcmd:
+      # Install Docker
+      # https://docs.docker.com/engine/install/debian/#install-using-the-repository
+      - install -m 0755 -d /etc/apt/keyrings
+      - curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+      - chmod a+r /etc/apt/keyrings/docker.asc
+      - echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/debian
+          $(. /etc/os-release && echo $VERSION_CODENAME) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
+
+      - apt update
+      - apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+      # Install NVIDIA Container Toolkit packages
+      # https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+      - |
+        if [ -f /usr/bin/nvidia-smi ]; then
+          curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey |
+            gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg &&
+              curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list |
+            sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' |
+            tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+
+          apt update
+          apt install -y nvidia-container-toolkit
+
+          nvidia-ctk runtime configure --runtime=docker
+          systemctl restart docker
+        fi
+
+      - docker info
+
+# You generally will not need to change the options below
+systemd_run_default_args=
+    --property=KillMode=mixed
+    --property=Type=notify
+    --property=RestartForceExitStatus=133
+    --property=SuccessExitStatus=133
+    --property=Delegate=yes
+    --property=TasksMax=infinity
+    --collect
+    --setenv=SYSTEMD_NSPAWN_LOCK=0
+
+systemd_nspawn_default_args=
+    --keep-unit
+    --quiet
+    --boot
+    --bind-ro=/sys/module
+    --inaccessible=/sys/module/apparmor
