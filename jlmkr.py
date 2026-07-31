@@ -2245,7 +2245,7 @@ class Jail:
         return is_start_now
 
 
-    def _get_create_data(self, create_options):
+    def _init_create_data(self, create_options):
         """
         Returns the data needed to create the Jail. The data will be
         processed and initialized in the order that follows, with the
@@ -2424,7 +2424,7 @@ class Jail:
             )
 
         self._name = create_options.get('jail_name')
-        is_start_now = self._get_create_data(create_options)
+        is_start_now = self._init_create_data(create_options)
 
         if self._name is None:
             return 1
