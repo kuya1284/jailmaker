@@ -488,6 +488,7 @@ class Message:
         'bold': '\033[1m',
         'clear': '\033[0m',
         'green': '\033[92m',
+        'magenta': '\033[95m',
         'red': '\033[91m',
         'underline': '\033[4m',
         'yellow': '\033[93m',
@@ -496,14 +497,14 @@ class Message:
     DISCLAIMER = f"""{STYLES['yellow']}{STYLES['bold']}{__disclaimer__}{STYLES['clear']}\n"""
 
     @staticmethod
-    def get_styled(text, color=None, is_bold=False, is_underline=False):
+    def get_styled(text, color=None, is_bold=False, is_underline=False, is_clear=True):
         # Colors are only allowed for an interactive TTY
         is_tty = sys.stdout.isatty()
 
         color = Message.STYLES[color] if is_tty and color in Message.STYLES else ''
         bold = Message.STYLES['bold'] if is_tty and is_bold else ''
         underline = Message.STYLES['underline'] if is_tty and is_underline else ''
-        clear = Message.STYLES['clear'] if is_tty else ''
+        clear = Message.STYLES['clear'] if is_tty and is_clear else ''
 
         return f'{color}{bold}{underline}{text}{clear}'
 
@@ -517,17 +518,18 @@ class Message:
 
 
     @staticmethod
-    def dprint(message, is_error=False):
+    def dprint(text, is_error=False, color=None, is_bold=False, is_underline=False, is_clear=True):
         """
-        Print to stderr with dedentation.
+        Print to console with dedentation.
         """
-        message = dedent(message)
+        text = dedent(text)
+        text = Message.get_styled(text, color, is_bold, is_underline, is_clear)
 
         if is_error:
-            Message.eprint(message)
+            Message.eprint(text)
             return
 
-        print(message)
+        print(text)
 
 
     @staticmethod
@@ -564,7 +566,7 @@ class Message:
         readline.set_startup_hook(lambda: readline.insert_text(default))
 
         try:
-            return input(Message.get_styled(f'{prompt}', 'green'))
+            return input(Message.get_styled(prompt, 'green'))
         finally:
             readline.set_startup_hook()
 
@@ -1513,18 +1515,22 @@ class Jail:
             return True
 
         warning = Message.get_styled('WARNING: INVALID NAME', 'yellow', True)
-
-        Message.dprint(
-            f"""
-            {warning}
-    
+        rules = Message.get_styled(
+            """
             A valid name consists of:
             - allowed characters (alphanumeric, dash, dot)
             - no leading or trailing dots
             - no sequences of multiple dots
             - max 64 characters
             """,
-            True
+            'red'
+        )
+
+        Message.dprint(
+            f"""
+            {warning}
+            {rules}
+            """.rstrip()
         )
 
         return False
@@ -1570,7 +1576,7 @@ class Jail:
 
         # Only write if contents are different
         if not hook_file.exists() or hook_file.read_text() != hook_command:
-            print(hook_command, file=hook_file.open('w'))
+            print(hook_command.strip(), file=hook_file.open('w'))
 
         hook_file.chmod(0o700)
         systemd_run_extra_args += [f'--property={hook_type}={_systemd_escape_path(hook_file)}']
@@ -1622,23 +1628,19 @@ class Jail:
     def _start_jail(self, systemd_command):
         try:
             systemd_run = subprocess.run(systemd_command, check=True)
+            self._return_code = systemd_run.returncode
         except subprocess.CalledProcessError as e:
-            error = Message.get_styled(f'Failed to start Jail {self._name}...', 'red')
+            command = Message.get_styled(f'{Jailmaker.SCRIPT_NAME} edit {self._name}', 'magenta')
 
             Message.dprint(
                 f"""
-                {error}
-                In case of a config error, you may fix it with:
-
-                {Jailmaker.SCRIPT_NAME} edit {self._name}
+                Failed to start Jail {self._name}...
+                In case of a config error, you may fix it with: {command}
                 """,
                 True
             )
 
             self._return_code = e.returncode
-            return
-
-        self._return_code = systemd_run.returncode
 
 
     def _exec_command(self, cmd):
@@ -2001,13 +2003,16 @@ class Jail:
             is_user_override = True
 
         if not is_user_override:
+            command = Message.get_styled(f'`{Jailmaker.SCRIPT_NAME} create`', 'magenta')
+            command_help = Message.get_styled(f'`{Jailmaker.SCRIPT_NAME} create --help`', 'magenta')
+
             Message.dprint(
                 f"""
-                HINT: Run `{Jailmaker.SCRIPT_NAME} create` without jail_name for an interactive 
+                HINT: Run {command} without jail_name for an interactive 
                 config; or use CLI args to override the default and/or template 
                 options. 
                 
-                For more info, run: `{Jailmaker.SCRIPT_NAME} create --help`
+                For more info, run: {command_help}
                 """
             )
 
@@ -2061,14 +2066,15 @@ class Jail:
 
         if not is_cli_distro and not is_cli_release and not Message.confirm(recommended_prompt, 'y'):
             warning = Message.get_styled('WARNING: ADVANCED USAGE', 'yellow', True)
+            jlmkr = Message.get_styled(f'`{Jailmaker.SCRIPT_NAME}`', 'magenta')
 
             Message.dprint(
                 f"""
                 {warning}
     
-                You may now choose from a list which distro to install.
-                But not all of them may work with {Jailmaker.SCRIPT_NAME} since these images are made for LXC.
-                Distros based on systemd probably work (e.g. Ubuntu, Arch Linux and Rocky Linux).
+                You may now choose a distro to install from a list of LXC images.
+                Not all of them may work with {jlmkr} since these images are made for LXC.
+                Distros based on systemd will probably work (e.g. Ubuntu, Arch Linux and Rocky Linux).
                 """
             )
 
@@ -2163,8 +2169,12 @@ class Jail:
         # the corresponding command would be:
         #
         # --bind-ro='/mnt/data/weird chars \:?\\"'
+        bind = Message.get_styled("--bind='/mnt/pool/dataset:/home'", 'magenta')
+        bind_ro = Message.get_styled("--bind-ro='/mnt/pool/dataset:/home'", 'magenta')
+        macvlan = Message.get_styled("--network-macvlan=eno1 --resolv-conf=bind-host", 'magenta')
+
         Message.dprint(
-            """
+            f"""
             Would you like to add additional systemd-nspawn flags?
               - If you have something to add, enter one or more flags separated by spaces
               - If you have nothing to add, press ENTER to continue
@@ -2173,13 +2183,13 @@ class Jail:
             For example to mount directories inside the Jail you may:
             
             Mount the TrueNAS location /mnt/pool/dataset to the /home directory of the Jail with:
-            --bind='/mnt/pool/dataset:/home'
+            {bind}
             
             Or the same, but readonly, with:
-            --bind-ro='/mnt/pool/dataset:/home'
+            {bind_ro}
             
             Or create macvlan interface with:
-            --network-macvlan=eno1 --resolv-conf=bind-host
+            {macvlan}
             """
         )
 
@@ -2196,9 +2206,11 @@ class Jail:
 
             self._config.my_set('systemd_nspawn_user_args', systemd_nspawn_user_args)
 
+        command = Message.get_styled(f'`{Jailmaker.SCRIPT_NAME} startup`', 'magenta')
+
         Message.dprint(
             f"""
-            The `{Jailmaker.SCRIPT_NAME} startup` command can automatically start a 
+            The {command} command can automatically start a 
             selection of Jails. This comes in handy when you want to 
             automatically start multiple Jails after booting TrueNAS CE 
             (e.g. from a Post Init Script).
@@ -2368,8 +2380,10 @@ class Jail:
             Message.dprint(
                 f"""
                 {Jailmaker.SCRIPT_NAME} needs to create files.
-                Currently it can not decide if it is safe to create files in:
+                Currently it cannot decide if it is safe to create files in:
+                
                 {Jailmaker.SCRIPT_DIR_PATH}
+                
                 Please create a dedicated dataset called "jailmaker", store {Jailmaker.SCRIPT_NAME} there and try again.
                 """,
                 True
@@ -2379,15 +2393,18 @@ class Jail:
 
         if not System.get_mount_point(Jailmaker.SCRIPT_DIR_PATH).is_relative_to('/mnt'):
             warning = Message.get_styled('WARNING: BEWARE OF DATA LOSS', 'yellow', True)
+            script_name = Message.get_styled(f'`{Jailmaker.SCRIPT_NAME}`', 'magenta')
+            script_path = Message.get_styled(f'`{Jailmaker.SCRIPT_DIR_PATH}`', 'magenta')
+            mnt = Message.get_styled('`/mnt`', 'magenta')
 
             Message.dprint(
                 f"""
                 {warning}
     
-                {Jailmaker.SCRIPT_NAME} should be on a dataset mounted under /mnt (it currently is not).
+                {script_name} should be on a dataset mounted under {mnt}, but currently is not.
                 Storing it on the boot-pool means losing all Jails when updating TrueNAS.
-                Jails will be stored under:
-                {Jailmaker.SCRIPT_DIR_PATH}
+                
+                Jails will be stored under: {script_path}
                 """
             )
 
@@ -2485,22 +2502,30 @@ class Jail:
 
             if system_name != 'systemd' and os_id and os_id != 'nixos':
                 warning = Message.get_styled('WARNING: DISTRO NOT SUPPORTED', 'yellow', True)
+                systemd = Message.get_styled('systemd', 'magenta', True)
+                machinectl_command = Message.get_styled(
+                    f'`machinectl shell {self._name}`',
+                    'magenta'
+                )
+                nsenter_command = Message.get_styled(
+                    f'`nsenter -t $(machinectl show {self._name} -p Leader --value) -a /bin/sh -l`',
+                    'magenta'
+                )
                 usage = Message.get_styled(
                     f'Using this distro with {Jailmaker.SCRIPT_NAME} is NOT recommended.',
-                    is_bold=True
+                    'yellow',
+                    True
                 )
 
                 Message.dprint(
                     f"""
                     {warning}
     
-                    Chosen distro appears not to use systemd...
+                    Chosen distro doesn't appear to use {systemd}...
     
-                    You probably will not get a shell with:
-                    machinectl shell {self._name}
+                    You probably will not get a shell with: {machinectl_command}
     
-                    You may get a shell with this command:
-                    nsenter -t $(machinectl show {self._name} -p Leader --value) -a /bin/sh -l
+                    You may get a shell with this command: {nsenter_command}
     
                     Read about the downsides of nsenter:
                     https://github.com/systemd/systemd/issues/12785#issuecomment-503019081
@@ -2726,16 +2751,14 @@ class Jail:
         dataset = System.get_zfs_dataset(self._system_path)
 
         if dataset:
-            bolded_dataset = Message.get_styled(f'"{dataset}"', is_bold=True)
-
-            Message.dprint(Message.get_styled(
+            Message.dprint(
                 f"""
-                DANGER: THE "{bolded_dataset}" DATASET IS 
+                DANGER: THE "{dataset}" DATASET IS 
                 GOING TO BE DELETED ALONG WITH ALL ZFS SNAPSHOTS. BACK UP 
                 YOUR DATA BEFORE CONTINUING; PRESS CTRL+C TO ABORT!
                 """,
-                'red'
-            ))
+                color='red'
+            )
 
         check = input(Message.get_styled(
             f'\nFINAL WARNING: Type "{self._name}" to confirm Jail deletion.\n\n',
@@ -2743,7 +2766,8 @@ class Jail:
         ))
 
         if check != self._name:
-            Message.eprint('Wrong name, nothing happened.')
+            Message.eprint('Wrong name entered. Jail was not deleted.')
+            print()
             return 1
 
         print()
