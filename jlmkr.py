@@ -744,11 +744,16 @@ class System:
         relative_path = System.get_relative_path_in_jailmaker_dir(jail_path)
         dataset_to_remove = System.get_zfs_base_path() / relative_path
 
-        Message.eprint(f'Removing ZFS Dataset "{dataset_to_remove}"')
-        print()
+        Message.eprint(f'Removing ZFS Dataset "{dataset_to_remove}"...')
 
         # subprocess.CalledProcessError will be caught by create_jail()
-        subprocess.run(['zfs', 'destroy', '-r', dataset_to_remove], check=True)
+        try:
+            zfs_destroy = ['zfs', 'destroy', '-r', dataset_to_remove]
+            subprocess.run(zfs_destroy, capture_output=True, check=True)
+        except subprocess.CalledProcessError:
+            return False
+
+        return True
 
 
     @staticmethod
@@ -2298,9 +2303,13 @@ class Jail:
         Clean up Jail.
         """
         if System.get_zfs_dataset(self._system_path):
-            Message.eprint(f'Cleaning up: {self._system_path}.')
+            Message.eprint(f'Cleaning up "{self._system_path}"...')
 
-            System.remove_zfs_dataset(self._system_path)
+            if not System.remove_zfs_dataset(self._system_path):
+                print()
+                Message.eprint(f'Failed to delete "{self._system_path}"; pool/dataset is busy or resource is in use.')
+
+            print()
             return
 
         # Workaround for shutil.rmtree() FileNotFoundError race
