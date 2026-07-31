@@ -2125,13 +2125,14 @@ class Jail:
                 self._config.my_set('distro', distro)
 
             releases = distros[distro]
+            releases = ['ARCH'] if not releases else releases
 
             while release not in releases:
                 print()
                 print('Choose from the RELEASE column (or ARCH if RELEASE is empty).')
                 release = input(Message.get_styled('Release: ', 'green'))
 
-                if release not in releases or (not releases and release != 'ARCH'):
+                if release not in releases:
                     print()
                     Message.eprint(f'Please enter a valid {distro} Release.')
                     continue
