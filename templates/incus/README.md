@@ -6,9 +6,13 @@
 
 ## Setup
 
-Check out the [config](./config) template file. You may provide it when asked during `./jlmkr.py create` or, if you have the template file stored on your NAS, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/incus/config myincusjail`.
+Check out the [config-default](./config-default) or [config-cloud](./config-cloud) template files. You may provide it when asked during `./jlmkr.py create`.
 
-We manually finish the setup by running the following after creating and starting the Jail:
+If you have the template file stored on your NAS, and if you'd like to use the **default** config, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/incus/config-default myincusjail`.
+
+If you'd like to use the **cloud-init** config, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/incus/config-cloud myincusjail`.
+
+Manually finish the setup by running the following after creating and starting the Jail:
 
 ```bash
 ./jlmkr.py exec myincusjail bash -c 'incus admin init'
@@ -30,7 +34,7 @@ A reboot will resolve the issue (until you start the Incus Jail again).
 
 ## Create Ubuntu Desktop VM
 
-Incus web GUI should be running on port 8443. Create new instance, call it `desktop`, and choose the `Ubuntu	jammy desktop virtual-machine ubuntu/22.04/desktop` image.
+Incus web GUI should be running on port 8443. Create new instance, call it `desktop`, and choose the `Ubuntu Jammy desktop virtual-machine ubuntu/22.04/desktop` image.
 
 ## Bind mount / virtiofs
 

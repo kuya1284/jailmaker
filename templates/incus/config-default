@@ -71,7 +71,7 @@ initial_setup=
     #!/usr/bin/bash
     set -euo pipefail
 
-    apt-get update && apt-get -y install curl
+    apt-get update && apt-get install -y curl
 
     mkdir -p /etc/apt/keyrings/
     curl -fsSL https://pkgs.zabbly.com/key.asc -o /etc/apt/keyrings/zabbly.asc
@@ -88,7 +88,7 @@ initial_setup=
     EOF'
 
     apt-get update
-    apt-get -y install incus incus-ui-canonical
+    apt-get install -y incus incus-ui-canonical
 
 
 # There's no need to change the default systemd_run_default_args.
