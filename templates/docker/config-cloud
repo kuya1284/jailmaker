@@ -14,7 +14,7 @@ cloud=1
 # containers during your initial setup, then it would be a good idea to increase
 # the timeout to 300 seconds or higher. Your Internet bandwidth could also be a
 # factor that will help determine an appropriate value.
-initial_setup_timeout=120
+initial_setup_timeout=240
 
 # Set a custom internal hostname inside the Jail or leave empty to automatically
 # use the Jail's name for the hostname
