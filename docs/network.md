@@ -106,7 +106,7 @@ To get DNS servers via DHCP install and enable `resolvconf`.
 # otherwise we can't install packages
 echo 'nameserver 8.8.8.8' > /etc/resolv.conf
 # On Debian-based distro
-apt update && apt -y install resolvconf
+apt update && apt install -y resolvconf
 ```
 
 ## References

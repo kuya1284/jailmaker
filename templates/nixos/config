@@ -5,10 +5,10 @@ startup=0
 # Timeout in seconds for the initial setup; this should be increased to a higher
 # value if you plan your setup defined in cloud_init or initial_setup may take a
 # while (i.e. if it exceeds 90 seconds). For example, if you plan to
-# install/upgrade several OS packages and/or install and launch Docker
-# containers during your initial setup, then it would be a good idea to increase
-# the timeout 300 seconds or higher. Your Internet bandwidth could also be a
-# factor that will help determine an appropriate value.
+# install or upgrade several OS packages during your initial setup, then it
+# would be a good idea to increase the timeout 300 seconds or higher. Your
+# Internet bandwidth could also be a factor that will help determine an
+# appropriate value.
 initial_setup_timeout=90
 
 # Enable or disable Secure Computing Mode (seccomp); disabling seccomp filtering
