@@ -8,7 +8,7 @@
 
 Check out the [config](./config) template file. You may provide it when asked during `./jlmkr.py create` or, if you have the template file stored on your NAS, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/incus/config myincusjail`.
 
-We manually finish the setup by running the following after creating and starting the jail:
+We manually finish the setup by running the following after creating and starting the Jail:
 
 ```bash
 ./jlmkr.py exec myincusjail bash -c 'incus admin init'
@@ -16,17 +16,17 @@ We manually finish the setup by running the following after creating and startin
 
 Follow [First steps with Incus](https://linuxcontainers.org/incus/docs/main/tutorial/first_steps/).
 
-Then visit the Incus GUI inside the browser https://0.0.0.0:8443. To find out which IP address to use instead of 0.0.0.0, check the IP address for your jail with `./jlmkr.py list`.
+Then visit the Incus GUI inside the browser https://0.0.0.0:8443. To find out which IP address to use instead of 0.0.0.0, check the IP address for your Jail with `./jlmkr.py list`.
 
 ## Known Issues
 
-Using Incus in the jail will cause the following error when starting a VM from the TrueNAS SCALE web GUI:
+Using Incus in the Jail will cause the following error when starting a VM from the TrueNAS CE web GUI:
 
 ```
 [EFAULT] internal error: process exited while connecting to monitor: Could not access KVM kernel module: Permission denied 2024-02-16T14:40:14.886658Z qemu-system-x86_64: -accel kvm: failed to initialize kvm: Permission denied
 ```
 
-A reboot will resolve the issue (until you start the Incus jail again).
+A reboot will resolve the issue (until you start the Incus Jail again).
 
 ## Create Ubuntu Desktop VM
 
@@ -34,13 +34,13 @@ Incus web GUI should be running on port 8443. Create new instance, call it `desk
 
 ## Bind mount / virtiofs
 
-To access files from the TrueNAS host directly in a VM created with incus, we can use virtiofs.
+To access files from the TrueNAS host directly in a VM created with Incus, we can use virtiofs.
 
 ```bash
 incus config device add desktop test disk source=/home/test/ path=/mnt/test
 ```
 
-The command above (when ran as root user inside the incus jail) adds a new virtiofs mount of a test directory inside the jail to a VM named desktop. The `/home/test` dir resides in the jail, but you can first bind mount any directory from the TrueNAS host inside the incus jail and then forward this to the VM using virtiofs. This could be an alternative to NFS mounts.
+The command above (when ran as root user inside the Incus Jail) adds a new virtiofs mount of a test directory inside the Jail to a VM named desktop. The `/home/test` dir resides in the Jail, but you can first bind mount any directory from the TrueNAS host inside the Incus Jail and then forward this to the VM using virtiofs. This could be an alternative to NFS mounts.
 
 ### Benchmarks
 
@@ -57,7 +57,7 @@ user    0m2.222s
 sys     0m59.275s
 ```
 
-#### In a jailmaker jail on the host:
+#### In a Jailmaker Jail on the host:
 
 ```
 root@incus:/home/test# time iozone -a
@@ -76,7 +76,7 @@ root@desktop:/mnt/test# dd if=/dev/random of=./test1.img bs=1G count=1 oflag=dsy
 1073741824 bytes (1.1 GB, 1.0 GiB) copied, 36.321 s, 29.6 MB/s
 ```
 
-#### In a jailmaker jail on the host:
+#### In a Jailmaker Jail on the host:
 
 ```
 root@incus:/home/test# dd if=/dev/random of=./test2.img bs=1G count=1 oflag=dsync
@@ -87,7 +87,7 @@ root@incus:/home/test# dd if=/dev/random of=./test2.img bs=1G count=1 oflag=dsyn
 
 ## Create Ubuntu container
 
-To be able to create unprivileged (rootless) containers with incus inside the jail, you need to increase the amount of UIDs available inside the jail. Please refer to the [Podman instructions](../podman/README.md) for more information. If you don't increase the UIDs you can only create privileged containers. You'd have to change `Privileged` to `Allow` in `Security policies` in this case.
+To be able to create unprivileged (rootless) containers with Incus inside the Jail, you need to increase the amount of UIDs available inside the Jail. Please refer to the [Podman instructions](../podman/README.md) for more information. If you don't increase the UIDs you can only create privileged containers. You'd have to change `Privileged` to `Allow` in `Security policies` in this case.
 
 ## References
 

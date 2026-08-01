@@ -1,6 +1,6 @@
 # Jailmaker Docs
 
-Anything described on this page is completely optional. You do NOT need to do anything of this in order to start using jailmaker.
+Anything described on this page is completely optional. You do NOT need to do any of this in order to start using Jailmaker.
 
 ## User Management
 The root user (also known as the superuser or su) can access any file, make system changes, and lots of room for security vulnerabilities.
@@ -9,7 +9,7 @@ For this reason you should aspire to run services as a non-root user.
 ### Create a non-root user
 `useradd USERNAME`
 
-Where username can be anything, but should reflect the service/jail's name for diagnostic.
+Where username can be anything, but should reflect the service/Jail's name for diagnostic.
 
 Then a password should be created as some commands require a non-blank password to be inserted:
 `passwd USERNAME`
@@ -50,9 +50,9 @@ sudo apt install nano wget curl git
 
 See [Networking](./network.md)
 
-### Colorized bash prompt
+### Colorized Bash prompt
 
-To visually distinguish between a root shell inside the jail and a root shell outside the jail, it's possible to colorize the shell prompt. When using a debian jail with the bash shell, you may run the following command **inside the jail** to get a yellow prompt inside the jail (will be activated the next time you run `./jlmkr.py shell myjail`):
+To visually distinguish between a root shell inside the Jail and a root shell outside the Jail, it's possible to colorize the shell prompt. When using a Debian Jail with the Bash shell, you may run the following command **inside the Jail** to get a yellow prompt inside the Jail (will be activated the next time you run `./jlmkr.py shell myjail`):
 
 ```bash
 echo "PS1='${debian_chroot:+($debian_chroot)}\[\033[01;33m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '" >> ~/.bashrc
@@ -60,7 +60,7 @@ echo "PS1='${debian_chroot:+($debian_chroot)}\[\033[01;33m\]\u@\h\[\033[00m\]:\[
 
 ### Install Docker
 
-It's advised to use the [docker config template](../templates/docker/README.md). But you can install it manually like this as well:
+It's advised to use the [Docker config template](../templates/docker/README.md). But you can install it manually like this as well:
 
 ```sh
 apt install curl && cd /tmp && curl -fsSL https://get.docker.com -o get-docker.sh && sudo sh get-docker.sh && cd ~ && docker

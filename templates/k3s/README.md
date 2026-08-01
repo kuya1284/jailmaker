@@ -1,4 +1,4 @@
-# Debian k3s Jail Template
+# Debian K3s Jail Template
 
 ## Setup
 

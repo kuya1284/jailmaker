@@ -7,7 +7,7 @@ gpu_passthrough_nvidia=0
 seccomp=0
 
 # Use bridge networking to provide an isolated network namespace,
-# so lxd can manage firewall rules
+# so LXD can manage firewall rules
 # Alternatively use --network-macvlan=eno1 instead of --network-bridge
 # Ensure to change eno1/br1 to the interface name you want to use
 # You may want to add additional options here, e.g. bind mounts
@@ -20,8 +20,8 @@ systemd_nspawn_user_args=--network-bridge=br1
     --bind=/dev/vsock
     --bind=/dev/vhost-vsock
 
-# Script to run on the HOST before starting the jail
-# Load kernel module and config kernel settings required for lxd
+# Script to run on the HOST before starting the Jail
+# Load kernel module and config kernel settings required for LXD
 pre_start_hook=#!/usr/bin/bash
     set -euo pipefail
     echo 'PRE_START_HOOK'
@@ -31,7 +31,7 @@ pre_start_hook=#!/usr/bin/bash
     echo 1 > /proc/sys/net/bridge/bridge-nf-call-ip6tables
     modprobe vhost_vsock
 
-# Only used while creating the jail
+# Only used while creating the Jail
 distro=ubuntu
 release=noble
 

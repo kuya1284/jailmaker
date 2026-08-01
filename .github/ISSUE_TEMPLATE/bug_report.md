@@ -28,8 +28,8 @@ If applicable, add screenshots to help explain your problem.
 **Jailmaker:**
  - Version [e.g. 1.3.0]
 
-**TrueNAS SCALE:**
- - Version [e.g. 24.04.0]
+**TrueNAS CE:**
+ - Version [e.g. 25.10.0]
 
 **Additional context**
 Add any other context about the problem here.

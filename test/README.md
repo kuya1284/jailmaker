@@ -6,13 +6,13 @@ The script has 2 optional parameter invocation sets:
 * `<jail type>` [`<jail name>`]
 * `<template/path>` `<jail name>`
 
-If the script is invoked without arguments, it will use the default configuration and name the test jail `default-jail`.
+If the script is invoked without arguments, it will use the default configuration and name the test Jail `default-jail`.
 
 Legend:
 | Arg name | Description |
 |-|-|
 | `<jail type>` | The template dir-name in `$JLMKR_PATH/templates` (it will load the `config` file within it) |
-| `<jail name>`\* | The name of the jail that will be created and destroyed during the testing. <br/> If not supplied, the default is `<jail type>-test` |
+| `<jail name>`\* | The name of the Jail that will be created and destroyed during the testing. <br/> If not supplied, the default is `<jail type>-test` |
 | `<template/path>` | relative or absolute path to a config template. (`<jail name>` must be supplied) |
 
 > PRE-REQUISITE:   
@@ -34,7 +34,7 @@ In `STOP=0` (the default) all steps, with the interactive steps manipulated to r
 The interactive steps are steps which prompt the user for input. These are `shell` and `edit`.
 In `STOP=i` all steps will be performed, and interactive steps will wait for user input.
 
-A special shorthand option exists `STOP=l` which will just run `list` and `images`, this is to test basic invocation of the script regardless of specific jails. This is also the only non-destructive mode.
+A special shorthand option exists `STOP=l` which will just run `list` and `images`, this is to test basic invocation of the script regardless of specific Jails. This is also the only non-destructive mode.
 
 ## Single Run
 
@@ -55,14 +55,14 @@ The Full test, starts with the single run (whether interactive or not), if succe
 > S - Single Run | F - Full Test
 
 ### Example invocation:
-Single run, interactive mode, `nixos` jail type:
+Single run, interactive mode, **NixOS** Jail type:
 
 ```bash
 cd ${SCALE_POOL_ROOT:?must define this before running}/jailmaker \
 && sudo STOP=i SCALE_POOL_ROOT=$SCALE_POOL_ROOT $SCALE_POOL_ROOT/jailmaker/test/test-jlmkr nixos
 ```
 
-Full test, default settings, `nixos` jail type:
+Full test, default settings, **NixOS** Jail type:
 
 ```bash
 cd ${JLMKR_PATH:?must define this before running} \
@@ -70,7 +70,7 @@ cd ${JLMKR_PATH:?must define this before running} \
 ```
 
 ### What to expect
-A full non-interactive test run with `nixos` (which is rather lean, yet tests both pre hook and init scripts) ran for ~260 seconds.
+A full non-interactive test run with **NixOS** (which is rather lean, yet tests both pre hook and init scripts) ran for ~260 seconds.
 
 The report summary outputs what type of run it was with CWD and path to config file and for each step, a green checkmark indicating ✅ Success, a red X symbol following the exit code❌(`<error code>`) for erros. Both follow the command executed.
 In the case a step wasn't performed, a blank checkbox 🔳 followed by the name of the step will be listed.

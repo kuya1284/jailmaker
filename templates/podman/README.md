@@ -8,17 +8,17 @@ Check out the [config](./config) template file. You may provide it when asked du
 
 ### Disclaimer
 
-**Experimental. Using podman in this setup hasn't been extensively tested.**
+**Experimental. Using Podman in this setup hasn't been extensively tested.**
 
 ### Installation
 
-Prerequisites: created a jail using the [config](./config) template file.
+Prerequisites: created a Jail using the [config](./config) template file.
 
 Run `./jlmkr.py edit mypodmanjail` and add `--private-users=524288:65536 --private-users-ownership=chown` to `systemd_nspawn_user_args`. We start at UID 524288, as this is the [systemd range used for containers](https://github.com/systemd/systemd/blob/main/docs/UIDS-GIDS.md#summary).
 
 The `--private-users-ownership=chown` option will ensure the rootfs ownership is corrected.
 
-After the jail has started run `./jlmkr.py stop mypodmanjail && ./jlmkr.py edit mypodmanjail`, remove `--private-users-ownership=chown` and increase the UID range to `131072` to double the number of UIDs available in the jail. We need more than 65536 UIDs available in the jail, since rootless podman also needs to be able to map UIDs. If I leave the `--private-users-ownership=chown` option I get the following error:
+After the Jail has started run `./jlmkr.py stop mypodmanjail && ./jlmkr.py edit mypodmanjail`, remove `--private-users-ownership=chown` and increase the UID range to `131072` to double the number of UIDs available in the Jail. We need more than 65536 UIDs available in the Jail, since rootless Podman also needs to be able to map UIDs. If I leave the `--private-users-ownership=chown` option I get the following error:
 
 > systemd-nspawn[678877]: Automatic UID/GID adjusting is only supported for UID/GID ranges starting at multiples of 2^16 with a range of 2^16
 
@@ -31,9 +31,9 @@ systemd_nspawn_user_args=--network-macvlan=eno1
     --private-users=524288:131072
 ```
 
-Start the jail with `./jlmkr.py start mypodmanjail` and open a shell session inside the jail (as the remapped root user) with `./jlmkr.py shell mypodmanjail`.
+Start the Jail with `./jlmkr.py start mypodmanjail` and open a shell session inside the Jail (as the remapped root user) with `./jlmkr.py shell mypodmanjail`.
 
-Then inside the jail setup the new rootless user:
+Then inside the Jail set up the new rootless user:
 
 ```bash
 # Create new user
@@ -58,13 +58,13 @@ cat /proc/self/uid_map
 exit
 ```
 
-From the TrueNAS host, open a shell as the rootless user inside the jail.
+From the TrueNAS host, open a shell as the rootless user inside the Jail.
 
 ```bash
 ./jlmkr.py shell --uid 1000 mypodmanjail
 ```
 
-Run rootless podman as user 1000.
+Run rootless Podman as user 1000.
 
 ```bash
 id
@@ -72,7 +72,7 @@ podman run hello-world
 podman info
 ```
 
-The output of podman info should contain:
+The output of Podman info should contain:
 
 ```
   graphDriverName: overlay
@@ -103,9 +103,9 @@ Install and enable cockpit:
   ip route | awk '/default/ { print \$9 }'"
 ```
 
-Check the IP address of the jail and access the Cockpit web interface at https://0.0.0.0:9090 where 0.0.0.0 is the IP address you just found using `ip a`.
+Check the IP address of the Jail and access the Cockpit web interface at https://0.0.0.0:9090 where 0.0.0.0 is the IP address you just found using `ip a`.
 
-If you've setup the `rootless` user, you may login with the password you've created earlier. Otherwise you'd have to add an admin user first:
+If you've set up the `rootless` user, you may log in with the password you've created earlier. Otherwise, you'd have to add an admin user first:
 
 ```bash
 ./jlmkr.py exec podmantest bash -c 'adduser admin
@@ -113,7 +113,7 @@ passwd admin
 usermod -aG wheel admin'
 ```
 
-Click on `Podman containers`. In case it shows `Podman service is not active` then click `Start podman`. You can now manage your (rootless) podman containers in the (rootless) jailmaker jail using the Cockpit web GUI.
+Click on `Podman containers`. In case it shows `Podman service is not active` then click `Start podman`. You can now manage your (rootless) Podman containers in the (rootless) Jailmaker Jail using the Cockpit web GUI.
 
 ## Additional Resources:
 

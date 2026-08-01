@@ -9,9 +9,9 @@ seccomp=1
 # Alternatively use --network-macvlan=eno1 instead of --network-bridge
 # Ensure to change eno1/br1 to the interface name you want to use
 # You may want to add additional options here, e.g. bind mounts
-# For k3s we allow the use of keyrings and cgroups, 
+# For K3s we allow the use of keyrings and cgroups,
 # You should add capability perf_event_open for tools like intel_gpu_top.
-# A bind mount is used to give k3s access to circular message buffer (/dev/kmsg)
+# A bind mount is used to give K3s access to circular message buffer (/dev/kmsg)
 systemd_nspawn_user_args=--network-bridge=br1
     --resolv-conf=bind-host
     --system-call-filter='add_key keyctl bpf'
@@ -19,7 +19,7 @@ systemd_nspawn_user_args=--network-bridge=br1
     # You can mount additional paths/devices like this:
     # --bind=/dev/ttyUSB0
 
-# Script to run on the HOST before starting the jail
+# Script to run on the HOST before starting the Jail
 # Load kernel module and config kernel settings required for k8s/containerd
 pre_start_hook=#!/usr/bin/bash
     set -euo pipefail
@@ -30,7 +30,7 @@ pre_start_hook=#!/usr/bin/bash
     # Ensure that bridge traffic is processed by iptables (if using br nw)
     echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
     echo 1 > /proc/sys/net/bridge/bridge-nf-call-ip6tables
-    # Set memory overcommit - needed for k3s kubelet
+    # Set memory overcommit - needed for K3s kubelet
     echo 1 > /proc/sys/vm/overcommit_memory
     # Optional, increase inotify instances and watches. May be needed when
     # running many apps
@@ -46,11 +46,11 @@ pre_start_hook=#!/usr/bin/bash
     modprobe iptable_nat
     modprobe iptable_filter
 
-# Only used while creating the jail
+# Only used while creating the Jail
 distro=debian
 release=bookworm
 
-# Install k3s, dependencies, helm inside jail 
+# Install K3s, dependencies, Helm inside Jail
 # https://docs.k3s.io/quick-start
 initial_setup=#!/usr/bin/bash
     set -euo pipefail
@@ -58,7 +58,7 @@ initial_setup=#!/usr/bin/bash
     # Install dependencies
     apt-get update && apt-get install curl jq git -y
 
-    # Setup helm and k3s
+    # Setup Helm and K3s
     curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
     curl -sfL https://get.k3s.io | \
     INSTALL_K3S_CHANNEL=latest sh -s - server --cluster-init

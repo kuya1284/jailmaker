@@ -1,6 +1,6 @@
 # Jailmaker
 
-Persistent Linux **"jails"** on TrueNAS CE (formerly TrueNAS Scale) to install software ([K3s](https://k3s.io/), 
+Persistent Linux **"Jails"** on TrueNAS CE (formerly TrueNAS Scale) to install software ([K3s](https://k3s.io/), 
 [Docker](https://www.docker.com/), [Portainer](https://www.portainer.io/), [Podman](https://podman.io/), etc.) with full 
 access to all files via bind mounts.
 
@@ -17,7 +17,7 @@ from the NVIDIA Proprietary driver to the NVIDIA Open Kernel driver. The reason 
 Blackwell (RTX 50 Series) GPUs and newer. A kind patron who goes by [zzzhouuu](https://github.com/zzzhouuu) created a 
 [TrueNAS NVIDIA Driver Build repo](https://github.com/zzzhouuu/truenas-nvidia-drivers) to help maintain support for 
 legacy NVIDIA GPUs. Additional information and instructions on zzzhouuu's site, 
-[TrueNAS Scale GPU Drivers](https://truenas-drivers.zhouyou.info/index.html).
+[TrueNAS GPU Drivers](https://truenas-drivers.zhouyou.info/index.html).
 
 In addition to legacy NVIDIA GPUs breaking, the NVIDIA Open Kernel driver also broke the bind mounts of the NVIDIA 
 libraries for newer NVIDIA GPUs as well. This is because the path in which the libraries are stored have changed; they 
@@ -41,9 +41,9 @@ version of TrueNAS CE.
 
 ## Video Tutorial
 
-[![TrueNAS Scale - Setting up Sandboxes with Jailmaker - YouTube Video](https://img.youtube.com/vi/S0nTRvAHAP8/0.jpg)
+[![TrueNAS - Setting up Sandboxes with Jailmaker - YouTube Video](https://img.youtube.com/vi/S0nTRvAHAP8/0.jpg)
 <br>
-Watch on YouTube](https://www.youtube.com/watch?v=S0nTRvAHAP8 "TrueNAS Scale - Setting up Sandboxes with Jailmaker - YouTube Video")
+Watch on YouTube](https://www.youtube.com/watch?v=S0nTRvAHAP8 "TrueNAS - Setting up Sandboxes with Jailmaker - YouTube Video")
 
 ## Disclaimer
 
@@ -51,14 +51,14 @@ Watch on YouTube](https://www.youtube.com/watch?v=S0nTRvAHAP8 "TrueNAS Scale - S
 
 ## Summary
 
-TrueNAS CE can create persistent Linux 'jails' with `systemd-nspawn`. This script helps with the following:
+TrueNAS CE can create persistent Linux **Jails** with `systemd-nspawn`. This script helps with the following:
 
-* Setting up the jail so it won't be lost when you upgrade TrueNAS CE
+* Setting up the Jail so it won't be lost when you upgrade TrueNAS CE
 * Choosing a distro (Debian 12 strongly recommended, but Ubuntu, Arch Linux or Rocky Linux seem good choices too)
-* Will create a ZFS dataset for each jail if the `jailmaker` directory is a dataset (easy snapshotting)
-* Optional: configuring the jail so you can run Docker inside it
+* Will create a ZFS dataset for each Jail if the `jailmaker` directory is a dataset (easy snapshotting)
+* Optional: configuring the Jail so you can run Docker inside it
 * Optional: GPU passthrough (Intel, NVIDIA with drivers bind mounted from the host, [AMD reportedly works too](https://github.com/Jip-Hop/jailmaker/issues/109#issuecomment-2216306765))
-* Starting the jail with your config applied
+* Starting the Jail with your config applied
 
 ## Installation
 
@@ -74,10 +74,10 @@ curl --location --remote-name https://raw.githubusercontent.com/Jip-Hop/jailmake
 chmod +x jlmkr.py
 ```
 
-The `jlmkr.py` script (and the jails + config it creates) are now stored on the `jailmaker` dataset and will survive 
+The `jlmkr.py` script (and the Jails + config it creates) are now stored on the `jailmaker` dataset and will survive 
 updates of TrueNAS CE. If the automatically created `jails` directory is also a ZFS dataset (which is true for new 
-users), then the `jlmkr.py` script will automatically create a new dataset for every jail created. This allows you to 
-create a snapshot for each individual jails For legacy users (where the `jails` directory is not a dataset) each jail 
+users), then the `jlmkr.py` script will automatically create a new dataset for every Jail created. This allows you to 
+create a snapshot for each individual Jails For legacy users (where the `jails` directory is not a dataset) each Jail 
 will be stored in a plain directory.
 
 ### Alias
@@ -91,7 +91,7 @@ echo "alias jlmkr=\"sudo -E '/mnt/mypool/jailmaker/jlmkr.py'\"" >> ~/.bashrc
 ```
 
 Please replace `/mnt/mypool/jailmaker/` with the actual path to where you stored `jlmkr.py`. If you're using zsh instead 
-of bash, then you should replace `.bashrc` in the command above with `.zshrc`. If you've created the alias, you may use 
+of Bash, then you should replace `.bashrc` in the command above with `.zshrc`. If you've created the alias, you may use 
 it instead of `./jlmkr.py`.
 
 The alias will be available the next time you load the shell, but to use the alias immediately you can 
@@ -101,19 +101,19 @@ The alias will be available the next time you load the shell, but to use the ali
 
 ### Create Jail
 
-Creating a jail with the default settings is as simple as:
+Creating a Jail with the default settings is as simple as:
 
 ```shell
 ./jlmkr.py create --start myjail
 ```
 
-By default, the hostname in the jail will default to the jail name; however, you may set a custom internal hostname.
+By default, the hostname in the Jail will default to the Jail name; however, you may set a custom internal hostname.
 
 ```shell
 ./jlmkr.py create --start --hostname myhostname myjail
 ```
 
-You may also specify a path to a config template, for a quick and consistent jail creation process.
+You may also specify a path to a config template, for a quick and consistent Jail creation process.
 
 ```shell
 ./jlmkr.py create --start --config /path/to/config/template myjail
@@ -126,7 +126,7 @@ Or you can override the default config by using flags.
 ```
 
 Or you can override the options in the config template using flags as well. See `./jlmkr.py create --help` for the 
-available options. Anything passed after the jail name will be passed to `systemd-nspawn` when starting the jail. See 
+available options. Anything passed after the Jail name will be passed to `systemd-nspawn` when starting the Jail. See 
 the `systemd-nspawn` manual for available options, specifically 
 [Mount Options](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Mount_Options) and 
 [Networking Options](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Networking_Options) 
@@ -136,19 +136,19 @@ are frequently used.
 ./jlmkr.py create --start --config /path/to/config/template --distro ubuntu --release jammy myjail --bind-ro='/mnt'
 ```
 
-If you omit the jail name, the interactive session will be used to configure the jail. You'll be presented with 
-questions which will guide you through the process.
+If you omit the Jail name, the interactive session will be used to configure the Jail. You'll be presented with 
+questions, which will guide you through the process.
 
 ```shell
 ./jlmkr.py create
 ```
 
-After answering the questions, a new jail will be created and will start automatically if you answered "Yes" to the 
-question about starting the jail immediately.
+After answering the questions, a new Jail will be created and will start automatically if you answered "Yes" to the 
+question about starting the Jail immediately.
 
 #### Overriding Options
-The priority of the options are handled in the following order when creating a jail, 
-1. Interactive inputs (HIGHEST, but only when jail name is omitted)
+The priority of the options are handled in the following order when creating a Jail, 
+1. Interactive inputs (HIGHEST, but only when Jail name is omitted)
 2. CLI flags
 3. Config template
 4. Default config (LOWEST)
@@ -160,8 +160,8 @@ The priority of the options are handled in the following order when creating a j
 /mnt/mypool/jailmaker/jlmkr.py startup
 ```
 
-In order to start jails automatically after TrueNAS boots, run `/mnt/mypool/jailmaker/jlmkr.py startup` as **Post Init 
-Script** with Type `Command` from the TrueNAS web interface. This will start all the jails with `startup=1` in the 
+In order to start Jails automatically after TrueNAS boots, run `/mnt/mypool/jailmaker/jlmkr.py startup` as **Post Init 
+Script** with Type `Command` from the TrueNAS web interface. This will start all the Jails with `startup=1` in the 
 config file.
 
 If you need to support for **NVIDIA GPU Passthrough** on **TrueNAS CE Goldeye or newer**, use this command instead to 
@@ -185,7 +185,7 @@ use the GPU on demand for transcoding only, such as for [Jellyfin](https://jelly
 
 ### List Jails
 
-See list of jails (including running, startup state, GPU passthrough, distro, and IP).
+See list of Jails (including running, startup state, GPU passthrough, distro, and IP).
 
 ```shell
 ./jlmkr.py list
@@ -193,14 +193,14 @@ See list of jails (including running, startup state, GPU passthrough, distro, an
 
 ### Execute Command in Jail
 
-You may want to execute a command inside a jail, for example manually from the TrueNAS shell, a shell script or a CRON 
-job. The example below executes the `env` command inside the jail.
+You may want to execute a command inside a Jail, for example manually from the TrueNAS shell, a shell script or a CRON 
+job. The example below executes the `env` command inside the Jail.
 
 ```shell
 ./jlmkr.py exec myjail env
 ```
 
-This example executes bash inside the jail with a command as additional argument.
+This example executes `bash` inside the Jail with a command as additional argument.
 
 ```shell
 ./jlmkr.py exec myjail bash -c 'echo test; echo $RANDOM;'
@@ -212,15 +212,15 @@ This example executes bash inside the jail with a command as additional argument
 ./jlmkr.py edit myjail
 ```
 
-Once you've created a jail, it will exist in a directory inside the `jails` dir next to `jlmkr.py`. For example 
-`/mnt/mypool/jailmaker/jails/myjail` if you've named your jail `myjail`. You may edit the jail configuration file using 
+Once you've created a Jail, it will exist in a directory inside the `jails` dir next to `jlmkr.py`. For example 
+`/mnt/mypool/jailmaker/jails/myjail` if you've named your Jail `myjail`. You may edit the Jail configuration file using 
 the `./jlmkr.py edit myjail` command. This opens the config file in your favorite editor, as determined by following 
 [Debian's guidelines](https://www.debian.org/doc/debian-policy/ch-customized-programs.html#editors-and-pagers) on the 
-matter. You'll have to stop the jail and start it again with `jlmkr` for these changes to take effect.
+matter. You'll have to stop the Jail and start it again with `jlmkr` for these changes to take effect.
 
 ### Remove Jail
 
-Delete a jail and remove its files (requires confirmation).
+Delete a Jail and remove its files (requires confirmation).
 
 ```shell
 ./jlmkr.py remove myjail
@@ -240,7 +240,7 @@ Delete a jail and remove its files (requires confirmation).
 
 ### Jail Shell
 
-Switch into the jail's shell.
+Switch into the Jail's shell.
 
 ```shell
 ./jlmkr.py shell myjail
@@ -254,7 +254,7 @@ Switch into the jail's shell.
 
 ### Jail Logs
 
-View a jail's logs.
+View a Jail's logs.
 
 ```shell
 ./jlmkr.py log myjail
@@ -284,23 +284,23 @@ Lovelace, etc.). For systems running a Blackwell-based GPUs or newer, the NVIDIA
 
 ### Additional Commands
 
-Expert users may use the following additional commands to manage jails directly: `machinectl`, `systemd-nspawn`, 
+Expert users may use the following additional commands to manage Jails directly: `machinectl`, `systemd-nspawn`, 
 `systemd-run`, `systemctl` and `journalctl`. The `jlmkr` script uses these commands under the hood and implements a 
 subset of their functions. If you use them directly you will bypass any safety checks or configuration done by `jlmkr` 
 and not everything will work in the context of TrueNAS CE.
 
 ## Security
 
-By default, the `root` user in the jail with uid 0 is mapped to the host's uid 0. This has 
+By default, the `root` user in the Jail with uid 0 is mapped to the host's uid 0. This has 
 [obvious security implications](https://linuxcontainers.org/lxc/security/#privileged-containers). If this is not 
-acceptable to you, you may lock down the jails by [limiting capabilities](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Security_Options) 
+acceptable to you, you may lock down the Jails by [limiting capabilities](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Security_Options) 
 and/or using [user namespacing](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#User_Namespacing_Options) 
 or use a VM instead.
 
 ### Secure computing mode (seccomp)
 [Secure computing mode (seccomp)](https://docs.docker.com/engine/security/seccomp/) is a Linux kernel feature that 
 restricts programs from making unauthorized system calls. This means that when `seccomp` is enabled there can be times 
-when a process that runs inside a jail will be killed with the error **"Operation not permitted."**  In order to find 
+when a process that runs inside a Jail will be killed with the error **"Operation not permitted."**  In order to find 
 out which syscall needs to be added to the `--system-call-filter=` configuration you can use `strace`.  
 
 For example:
@@ -315,35 +315,35 @@ write(2, "Failed to initialize PMU! (Opera"..., 52Failed to initialize PMU! (Ope
 The syscall that needs to be added to the `--system-call-filter` option in the `jailmaker` config in this case would be 
 `perf_event_open`. You may need to run strace multiple times.
 
-The `seccomp` feature is important for security, but as a last resort can be disabled by setting `seccomp=0` in the jail 
+The `seccomp` feature is important for security, but as a last resort can be disabled by setting `seccomp=0` in the Jail 
 config.
 
 ## Networking
 
-By default, a jail will use the same networking namespace, with access to all (physical) interfaces the TrueNAS host has 
-access to. No further setup is required. You may download and install additional packages inside the jail. Note that 
-some ports are already occupied by TrueNAS CE (e.g. `443` for the web interface), so your jail can't listen on these 
+By default, a Jail will use the same networking namespace, with access to all (physical) interfaces the TrueNAS host has 
+access to. No further setup is required. You may download and install additional packages inside the Jail. Note that 
+some ports are already occupied by TrueNAS CE (e.g. `443` for the web interface), so your Jail can't listen on these 
 ports.
 
 Depending on the service this may be OK. For example [Home Assistant](https://www.home-assistant.io/) will bind to port 
 `8123`, leaving the `80` and `443` ports free from clashes for the TrueNAS web interface. You can then either connect to 
 the service on `8123`, or use a reverse proxy such as [Traefik](https://traefik.io/traefik).
 
-But clashes may happen if you want some services (e.g. [Traefik](https://traefik.io/traefik)) inside the jail to listen 
+But clashes may happen if you want some services (e.g. [Traefik](https://traefik.io/traefik)) inside the Jail to listen 
 on port `443`. To work around this issue when using host networking, you may disable DHCP and add several static IP 
 addresses (aliases) through the TrueNAS web interface. If you set up the TrueNAS web interface to only listen on one of 
-these IP addresses, the ports on the remaining IP addresses remain available for the jail to listen on.
+these IP addresses, the ports on the remaining IP addresses remain available for the Jail to listen on.
 
-See [the networking docs](./docs/network.md) for more advanced options (bridge and macvlan networking).
+See [the networking docs](./docs/network.md) for more advanced options (bridge and Macvlan networking).
 
 ## Docker
 
-Using the [docker config template](./templates/docker/README.md) is recommended if you want to run Docker inside the 
-jail. You may of course manually install Docker inside a jail. But keep in mind that you need to add 
+Using the [Docker config template](./templates/docker/README.md) is recommended if you want to run Docker inside the 
+Jail. You may of course manually install Docker inside a Jail. But keep in mind that you need to add 
 `--system-call-filter='add_key keyctl bpf'` (or disable seccomp filtering). It is 
-[not recommended to use host networking for a jail in which you run Docker](https://github.com/Jip-Hop/jailmaker/issues/119). 
+[not recommended to use host networking for a Jail in which you run Docker](https://github.com/Jip-Hop/jailmaker/issues/119). 
 Docker needs to manage iptables rules, which it can safely do in its own networking namespace (when using 
-[bridge or macvlan networking](./docs/network.md) for the jail).
+[bridge or Macvlan networking](./docs/network.md) for the Jail).
 
 ## Documentation
 
@@ -362,7 +362,7 @@ stick with common systemd based distros (Debian, Ubuntu, Arch Linux, etc.) you s
 
 ## Filing Issues and Community Support
 
-When in need of help or when you think you've found a bug in `jailmaker`, 
+When in need of help or when you think you've found a bug in **Jailmaker**, 
 [please start with reading this](https://github.com/Jip-Hop/jailmaker/discussions/135).
 
 ## References
@@ -371,7 +371,7 @@ When in need of help or when you think you've found a bug in `jailmaker`,
 * [systemd-nspawn](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html)
 * [machinectl](https://manpages.debian.org/bookworm/systemd-container/machinectl.1.en.html)
 * [systemd-run](https://manpages.debian.org/bookworm/systemd/systemd-run.1.en.html)
-* [Run docker in systemd-nspawn](https://wiki.archlinux.org/title/systemd-nspawn#Run_docker_in_systemd-nspawn)
+* [Run Docker in systemd-nspawn](https://wiki.archlinux.org/title/systemd-nspawn#Run_docker_in_systemd-nspawn)
 * [The original Jailmaker gist](https://gist.github.com/Jip-Hop/4704ba4aa87c99f342b2846ed7885a5d)
-* [Github > zzzhouuu > TrueNAS Nvidia Driver Build](https://github.com/zzzhouuu/truenas-nvidia-drivers)
+* [Github > zzzhouuu > TrueNAS NVIDIA Driver Build](https://github.com/zzzhouuu/truenas-nvidia-drivers)
 * [zzzhouuu's manually compiled legacy GPU driver extensions](https://truenas-drivers.zhouyou.info/index.html)

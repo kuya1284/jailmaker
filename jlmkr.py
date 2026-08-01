@@ -106,10 +106,10 @@ gpu_passthrough_nvidia=0
 # systemd_nspawn_user_args=
 # To mount host storage in the Jail, you may add: --bind='/mnt/pool/dataset:/home'
 # To readonly mount host storage, you may add: --bind-ro=/etc/certificates
-# To use macvlan networking add: --network-macvlan=eno1 --resolv-conf=bind-host
-# To use bridge networking add: --network-bridge=br1 --resolv-conf=bind-host
+# To use Macvlan networking add: --network-macvlan=eno1 --resolv-conf=bind-host
+# To use Bridge networking add: --network-bridge=br1 --resolv-conf=bind-host
 # Ensure to change eno1/br1 to the interface name you want to use
-# To allow syscalls required by docker add: --system-call-filter='add_key keyctl bpf'
+# To allow syscalls required by Docker add: --system-call-filter='add_key keyctl bpf'
 systemd_nspawn_user_args=
 
 # Specify command/script to run on the HOST before starting the Jail. 
@@ -159,7 +159,7 @@ cloud_init=
 #   # Set timezone
 #   timezone: America/Los_Angeles
 # 
-#   # Enable docker sysctl values
+#   # Enable Docker sysctl values
 #   write_files:
 #     - path: /etc/sysctl.d/20-docker.conf
 #       content: |
@@ -2208,7 +2208,7 @@ class Jail:
             Or the same, but readonly, with:
             {bind_ro}
             
-            Or create macvlan interface with:
+            Or create Macvlan interface with:
             {macvlan}
             """
         )
@@ -2409,6 +2409,9 @@ class Jail:
         print(Message.DISCLAIMER)
 
         if Jailmaker.SCRIPT_DIR_PATH.name != 'jailmaker':
+            dataset_name = Message.get_styled('`jailmaker`', 'magenta')
+            script_name = Message.get_styled(f'`{Jailmaker.SCRIPT_NAME}`', 'magenta')
+
             Message.dprint(
                 f"""
                 {Jailmaker.SCRIPT_NAME} needs to create files.
@@ -2416,7 +2419,7 @@ class Jail:
                 
                 {Jailmaker.SCRIPT_DIR_PATH}
                 
-                Please create a dedicated dataset called "jailmaker", store {Jailmaker.SCRIPT_NAME} there and try again.
+                Please create a dedicated dataset called {dataset_name}, store {script_name} there and try again.
                 """,
                 True
             )
@@ -2852,7 +2855,7 @@ class Jail:
         # * Device nodes may not be created
         # <https://www.freedesktop.org/software/systemd/man/systemd-nspawn.html>
         #
-        # * This means docker images containing device nodes can't be
+        # * This means Docker images containing device nodes can't be
         # pulled
         # <https://github.com/moby/moby/issues/35245>
         #
@@ -2867,7 +2870,7 @@ class Jail:
         # We can now successfully run:
         # $ mknod /dev/port c 1 4
         #
-        # Or pull docker images containing device nodes:
+        # Or pull Docker images containing device nodes:
         # $ docker pull oraclelinux@sha256:d49469769e4701925d5145c2676d5a10c38c213802cf13270ec3a12c9c84d643
 
         self._set_hostname(hostname, is_cloud_variant)
@@ -2884,18 +2887,18 @@ class Jail:
             # <https://github.com/systemd/systemd/issues/18370>
             #
             # However, an additional layer of seccomp filtering may be
-            # undesirable. For example when using docker to run
+            # undesirable. For example when using Docker to run
             # containers inside the Jail created with systemd-nspawn.
             # Even though seccomp filtering is disabled for the
-            # systemd-nspawn Jail itself, docker can still use seccomp
+            # systemd-nspawn Jail itself, Docker can still use seccomp
             # filtering to restrict the actions available within its
             # containers.
             #
             # Proof that seccomp can be used inside a Jail started with
             # --setenv=SYSTEMD_SECCOMP=0
             #
-            # Run a command in a docker container which is blocked by
-            # the default docker seccomp profile:
+            # Run a command in a Docker container which is blocked by
+            # the default Docker seccomp profile:
             #
             # $ docker run --rm -it debian:jessie unshare --map-root-user --user sh -c whoami
             # unshare: unshare failed: Operation not permitted

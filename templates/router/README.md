@@ -6,7 +6,7 @@ router   laptop  desktop
   |         |       |
   +-- LAN --+-------+
        |
-      { TrueNAS SCALE }
+      { TrueNAS CE }
                      |
     +-----+-----+-- LAN2 --+------+------+-------+
     |     |     |          |      |      |       |
@@ -16,19 +16,19 @@ router   laptop  desktop
 
 ## Setup
 
-Use the TrueNAS SCALE administrative UI to create a network bridge interface. Assign to that bridge a physical interface that's not shared with the host network.
+Use the TrueNAS CE administrative UI to create a network bridge interface. Assign to that bridge a physical interface that's not shared with the host network.
 
-Use the `dnsmasq-example.conf` file as a starting point for your own dnsmasq settings file(s). Copy or mount them inside `/etc/dnsmasq.d/` within the jail.
+Use the `dnsmasq-example.conf` file as a starting point for your own dnsmasq settings file(s). Copy or mount them inside `/etc/dnsmasq.d/` within the Jail.
 
 Optional: place assets in the mounted `/tftp/` directory for netbooting clients.
 
-Optional: attach more jails to this same bridge to host e.g. a K3s control plane, an nginx load balancer, a PostgreSQL database...
+Optional: attach more Jails to this same bridge to host e.g. a K3s control plane, an NGINX load balancer, a PostgreSQL database...
 
 Check out the [config](./config) template file. You may provide it when asked during `./jlmkr.py create` or, if you have the template file stored on your NAS, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/router/config myrouterjail`.
 
 ## Additional Resources
 
-There are as many reasons to host LAN infrastructure as there are to connect a LAN. This template can help you kick-start such a leaf network, using a TrueNAS jail as its gateway host.
+There are as many reasons to host LAN infrastructure as there are to connect a LAN. This template can help you kick-start such a leaf network, using a TrueNAS Jail as its gateway host.
 
 For those specifically interested in *netbooting Raspberry Pi*, the following **external** links might help you get started.
 

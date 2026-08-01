@@ -33,7 +33,7 @@ jobs:
         uses: smorimoto/tune-github-hosted-runner-network@v1
 
       # Create a network namespace in the GitHub-hosted runner VM,
-      # simulating a primary bridge network on TrueNAS SCALE
+      # simulating a primary bridge network on TrueNAS
       - name: Set up networking resources
         run: |
           sudo -s <<END
@@ -76,7 +76,7 @@ jobs:
           python3 --version
           ip addr
 
-      # # TODO: create zpool with virtual disks, create jailmaker dataset and test jlmkr.py from there
+      # # TODO: create zpool with virtual disks, create `jailmaker` dataset and test jlmkr.py from there
       # # https://medium.com/@abaddonsd/zfs-usage-with-virtual-disks-62898064a29b
       # - name: Create a parent ZFS dataset
       #   run: |

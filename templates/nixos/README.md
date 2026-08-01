@@ -2,7 +2,7 @@
 
 ## Disclaimer
 
-**Experimental. Using nixos in this setup hasn't been extensively tested and has [known issues](#known-issues).**
+**Experimental. Using NixOS in this setup hasn't been extensively tested and has [known issues](#known-issues).**
 
 ## Setup
 
@@ -11,11 +11,11 @@ Check out the [config](./config) template file. You may provide it when asked du
 ## Manual Setup
 
 ```bash
-# Create the jail without starting
+# Create the Jail without starting
 ./jlmkr.py create --distro=nixos --release=24.05 nixos --network-bridge=br1 --resolv-conf=bind-host --bind-ro=./lxd.nix:/etc/nixos/lxd.nix
-# Create empty nix module to satisfy import in default lxc configuration.nix
+# Create empty Nix module to satisfy import in default LXC configuration.nix
 echo '{ ... }:{}' > ./jails/nixos/lxd.nix
-# Start the nixos jail
+# Start the NixOS Jail
 ./jlmkr.py start nixos
 sleep 90
 # Network should be up by now
@@ -32,4 +32,4 @@ Running `./jlmkr.py exec mynixosjail ifconfig` doesn't work because the shell en
 
 ### Bridge networking only
 
-This setup has NOT been tested with macvlan networking.
+This setup has NOT been tested with Macvlan networking.

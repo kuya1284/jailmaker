@@ -38,7 +38,7 @@ if [ -n "${JAIL_TYPE}" ]; then
         FULL_TEST=${FULL_TEST:-0}
     fi
     if [ ! -r "${JAIL_CONFIG}" ]; then
-        >&2 printf "Must supply a valid jail type or config path\n"
+        >&2 printf "Must supply a valid Jail type or config path\n"
         exit 2
     fi
 fi
@@ -48,7 +48,7 @@ JAIL="${2:-${JAIL_TYPE:-default}-test}"
 
 # STOP=0 - (default) perform all tests, in non-blocking mode 
 # STOP=l - only list and images, nothing else
-# STOP=i - interactive test, includ console-blocking waiting for input tests (edit and shell)
+# STOP=i - interactive test, include console-blocking waiting for input tests (edit and shell)
 STOP=${STOP:-0}
 
 REPORT=(create edit exec images list log remove restart shell start status stop)

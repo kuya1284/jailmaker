@@ -18,8 +18,8 @@ cloud=1
 # determine an appropriate value.
 initial_setup_timeout=120
 
-# Set a custom internal hostname inside the jail or leave empty to
-# automatically use the jail's name for the hostname
+# Set a custom internal hostname inside the Jail or leave empty to
+# automatically use the Jail's name for the hostname
 hostname=
 
 # Enable or disable Secure Computing Mode (seccomp); disabling seccomp
@@ -44,7 +44,7 @@ systemd_nspawn_user_args=
     --resolv-conf=bind-host
     --system-call-filter='add_key keyctl bpf'
 
-# Script to run on the HOST before starting the jail
+# Script to run on the HOST before starting the Jail
 # Load kernel module and config kernel settings required for Docker
 pre_start_hook=
     #!/usr/bin/bash
@@ -53,7 +53,7 @@ pre_start_hook=
     modprobe br_netfilter
 
 # Configure networking and install Docker (NVIDIA Container Toolkit if
-# gpu_passthrough_nvidia=1) inside the jail using cloud-init.
+# gpu_passthrough_nvidia=1) inside the Jail using cloud-init.
 # The #cloud-config is a required first-ine header and must not be
 # removed below. To use cloud_init, cloud=1 is required.
 #
