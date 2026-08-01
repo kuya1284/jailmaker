@@ -2,17 +2,21 @@
 
 ## Setup
 
-Check out the [config](./config) template file. You may provide it when asked during `./jlmkr.py create` or, if you have the template file stored on your NAS, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/podman/config mypodmanjail`.
+Check out the [config-default](./config-default) or [config-cloud](./config-cloud) template files. You may provide it when asked during `./jlmkr.py create`.
+
+If you have the template file stored on your NAS, and if you'd like to use the **default** config, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/podman/config-default mypodmanjail`.
+
+If you'd like to use the **cloud-init** config, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/podman/config-cloud mypodmanjail`.
 
 ## Rootless
 
 ### Disclaimer
 
-**Experimental. Using Podman in this setup hasn't been extensively tested.**
+**EXPERIMENTAL: Using Podman in this setup hasn't been extensively tested.**
 
 ### Installation
 
-Prerequisites: created a Jail using the [config](./config) template file.
+PREREQUISITES: Create a Jail using the [config-default](./config-default) or [config-cloud](./config-cloud) template files.
 
 Run `./jlmkr.py edit mypodmanjail` and add `--private-users=524288:65536 --private-users-ownership=chown` to `systemd_nspawn_user_args`. We start at UID 524288, as this is the [systemd range used for containers](https://github.com/systemd/systemd/blob/main/docs/UIDS-GIDS.md#summary).
 
