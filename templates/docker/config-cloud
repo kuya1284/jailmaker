@@ -81,8 +81,7 @@ cloud_init=
     package_update: true
     package_upgrade: true
 
-    # Install OpenSSH and dependencies that will be used by various scripts, as
-    # well as Docker dependencies
+    # Install required packages
     packages:
       - ca-certificates
       - curl

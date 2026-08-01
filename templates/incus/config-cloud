@@ -89,8 +89,7 @@ cloud_init=
     package_update: true
     package_upgrade: true
 
-    # Install OpenSSH and dependencies that will be used by various scripts, as
-    # well as Docker dependencies
+    # Install required packages
     packages:
       - curl
 
@@ -133,6 +132,7 @@ cloud_init=
         EOF
       - apt-get update
       - apt-get install -y incus incus-ui-canonical
+
 
 # There's no need to change the default systemd_run_default_args.
 systemd_run_default_args=
