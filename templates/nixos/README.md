@@ -2,7 +2,7 @@
 
 ## Disclaimer
 
-**Experimental. Using NixOS in this setup hasn't been extensively tested and has [known issues](#known-issues).**
+**EXPERIMENTAL: Using NixOS in this setup hasn't been extensively tested and has [known issues](#known-issues).**
 
 ## Setup
 

@@ -2,7 +2,7 @@
 
 ## Disclaimer
 
-**Experimental. Using Incus in this setup hasn't been extensively tested and has [known issues](#known-issues).**
+**EXPERIMENTAL: Using Incus in this setup hasn't been extensively tested and has [known issues](#known-issues).**
 
 ## Setup
 
