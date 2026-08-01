@@ -1,0 +1,164 @@
+# Toggle the startup flag to control the Jails that should be started when the
+# host OS boots up
+startup=0
+
+# Toggle cloud-init; this setting will be used to determine the Linux variant to
+# download when creating a new Jail, as well as to determine how the hostname
+# should be initialized/updated whenever the setting is changed
+cloud=1
+
+# Timeout in seconds for the initial setup; this should be increased to a higher
+# value if you plan your setup defined in cloud_init or initial_setup may take a
+# while (i.e. if it exceeds 90 seconds). For example, if you plan to install or
+# upgrade several OS packages during your initial setup, then it would be a good
+# idea to increase the timeout to 300 seconds or higher. Your Internet bandwidth
+# could also be a factor that will help determine an appropriate value.
+initial_setup_timeout=180
+
+# Set a custom internal hostname inside the Jail or leave empty to automatically
+# use the Jail's name for the hostname
+hostname=
+
+# Enable or disable Secure Computing Mode (seccomp); disabling seccomp filtering
+# improves performance but at the expense of security
+seccomp=1
+
+# Linux Distro and release to use when creating a NEW Jail
+distro=debian
+release=bookworm
+
+# Intel and NVIDIA GPU passthrough settings
+gpu_passthrough_intel=0
+gpu_passthrough_nvidia=0
+
+
+# Use bridge networking to provide an isolated network namespace, so Kubernetes
+# can manage firewall rules. Alternatively use --network-macvlan=eno1 instead of
+# --network-bridge. A custom interface name may also be specified for Macvlan;
+# for example, if the interface name defined in TrueNAS is "vlan10", but you'd
+# like the interface to be called "eth0" inside the Jail, use
+# --network-macvlan=vlan10:eth0. Be sure to change eno1/br1/vlan10 to the
+# correct interface name that appears on the System > Network screen. For K3s,
+# keyrings and cgroups are allowed. You should add capability perf_event_open
+# for tools like intel_gpu_top. A bind mount is used to give K3s access to
+# circular message buffer (/dev/kmsg). You may also want to add additional
+# options here, such as bind mounts.
+systemd_nspawn_user_args=
+    --network-bridge=br1
+    --resolv-conf=bind-host
+    --system-call-filter='add_key keyctl bpf'
+    --bind=/dev/kmsg
+
+    # You can mount additional paths/devices like this:
+    # --bind=/dev/ttyUSB0
+
+
+# Script to run on the HOST before starting the Jail. Load kernel module and
+# config kernel settings required for K8s/containerd.
+pre_start_hook=
+    #!/usr/bin/bash
+    set -euo pipefail
+
+    echo 'PRE_START_HOOK'
+
+    # Set memory overcommit - needed for K3s kubelet
+    echo 1 > /proc/sys/vm/overcommit_memory
+
+    # OPTIONAL: Increase inotify instances and watches. May be needed when
+    # running many apps
+    echo 1280 > /proc/sys/fs/inotify/max_user_instances
+    echo 655360 > /proc/sys/fs/inotify/max_user_watches
+
+    # Increase max tracked connections in conntrack
+    echo 196608 > /proc/sys/net/netfilter/nf_conntrack_max
+
+    # Required for bridging and filtering network traffic
+    modprobe br_netfilter
+
+    # Used for container storage
+    modprobe overlay
+
+    # Enable nat and packet filter modules
+    modprobe iptable_nat
+    modprobe iptable_filter
+
+
+# Configure networking and install K3s, Helm, and dependencies inside the Jail
+# using cloud-init. The #cloud-config is a required first-ine header and must
+# not be removed below. To use cloud_init, cloud=1 is required.
+#
+# See https://cloudinit.readthedocs.io/en/latest/reference/examples.html
+cloud_init=
+    #cloud-config
+
+    # Set timezone
+    timezone: America/Los_Angeles
+
+    # Enable K3s sysctl values
+    write_files:
+      - path: /etc/sysctl.d/20-k3s.conf
+        content: |
+          net.ipv4.conf.all.forwarding=1
+          net.bridge.bridge-nf-call-iptables=1
+          net.bridge.bridge-nf-call-ip6tables=1
+
+    # Upgrade existing packages
+    package_update: true
+    package_upgrade: true
+
+    # Install required packages
+    packages:
+      - curl
+      - git
+      - jq
+
+    # Sample user group
+    groups:
+      - mygroup
+
+    # Sample user
+    users:
+      - name: myuser
+        primary_group: myuser
+        groups: sudo, mygroup
+        homedir: /home/myuser
+        shell: /bin/bash
+        gecos: ''
+
+    # Sample default password that must be changed on initial log in
+    ssh_pwauth: true
+    chpasswd:
+      users:
+        - name: myuser
+          password: ChangeMe!
+          type: text
+
+    runcmd:
+      # Install and setup K3s and Helm
+      - curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      - curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=latest sh -s - server --cluster-init
+      - kubectl version
+
+      # OPTIONAL: Enable Intel Hardware Acceleration for Plex, Jellyfin,
+      # Frigate, etc. by uncommenting the following line
+      # - apt-get install -y {va-driver-all,ocl-icd-libopencl1,intel-opencl-icd,vainfo,intel-gpu-tools}
+
+
+# There's no need to change the default systemd_run_default_args.
+systemd_run_default_args=
+    --property=KillMode=mixed
+    --property=Type=notify
+    --property=RestartForceExitStatus=133
+    --property=SuccessExitStatus=133
+    --property=Delegate=yes
+    --property=TasksMax=infinity
+    --collect
+    --setenv=SYSTEMD_NSPAWN_LOCK=0
+
+
+# There's no need to change the default systemd_nspawn_default_args.
+systemd_nspawn_default_args=--keep-unit
+    --quiet
+    --boot
+    --bind-ro=/sys/module
+    --inaccessible=/sys/module/apparmor

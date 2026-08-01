@@ -4,11 +4,10 @@ startup=0
 
 # Timeout in seconds for the initial setup; this should be increased to a higher
 # value if you plan your setup defined in cloud_init or initial_setup may take a
-# while (i.e. if it exceeds 90 seconds). For example, if you plan to
-# install/upgrade several OS packages and/or install and launch Docker
-# containers during your initial setup, then it would be a good idea to increase
-# the timeout 300 seconds or higher. Your Internet bandwidth could also be a
-# factor that will help determine an appropriate value.
+# while (i.e. if it exceeds 90 seconds). For example, if you plan to install or
+# upgrade several OS packages during your initial setup, then it would be a good
+# idea to increase the timeout to 300 seconds or higher. Your Internet bandwidth
+# could also be a factor that will help determine an appropriate value.
 initial_setup_timeout=90
 
 # Set a custom internal hostname inside the Jail or leave empty to automatically
@@ -57,7 +56,6 @@ pre_start_hook=
 
     echo 'PRE_START_HOOK'
 
-    # Set kernel parameters
     # Enable IP forwarding
     echo 1 > /proc/sys/net/ipv4/ip_forward
 
@@ -68,7 +66,7 @@ pre_start_hook=
     # Set memory overcommit - needed for K3s kubelet
     echo 1 > /proc/sys/vm/overcommit_memory
 
-    # Optional, increase inotify instances and watches. May be needed when
+    # OPTIONAL: Increase inotify instances and watches. May be needed when
     # running many apps
     echo 1280 > /proc/sys/fs/inotify/max_user_instances
     echo 655360 > /proc/sys/fs/inotify/max_user_watches
@@ -76,35 +74,31 @@ pre_start_hook=
     # Increase max tracked connections in conntrack
     echo 196608 > /proc/sys/net/netfilter/nf_conntrack_max
 
-    # required for bridging and filtering network traffic
+    # Required for bridging and filtering network traffic
     modprobe br_netfilter
 
-    # used for container storage
+    # Used for container storage
     modprobe overlay
 
-    # enable nat and packet filter modules
+    # Enable nat and packet filter modules
     modprobe iptable_nat
     modprobe iptable_filter
 
 
-# Install K3s, dependencies, and Helm inside Jail using Bash.
+# Install K3s, Helm, and dependencies inside Jail using Bash.
 # See https://docs.k3s.io/quick-start
 initial_setup=
     #!/usr/bin/bash
     set -euo pipefail
 
-    # Install dependencies
-    apt-get update && apt-get install curl jq git -y
-
     # Setup Helm and K3s
     curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
-    curl -sfL https://get.k3s.io | \
-    INSTALL_K3S_CHANNEL=latest sh -s - server --cluster-init
+    curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=latest sh -s - server --cluster-init
     kubectl version
 
-    # Optional: Enable Intel HW Acceleration for Plex, Jellyfin, Frigate etc. 
-    # Uncomment below line 
-    # apt-get -y install {va-driver-all,ocl-icd-libopencl1,intel-opencl-icd,vainfo,intel-gpu-tools}
+    # OPTIONAL: Enable Intel Hardware Acceleration for Plex, Jellyfin, Frigate,
+    # etc. by uncommenting the following line
+    # apt-get install -y {va-driver-all,ocl-icd-libopencl1,intel-opencl-icd,vainfo,intel-gpu-tools}
 
 
 # There's no need to change the default systemd_run_default_args.
