@@ -1,32 +1,30 @@
-# Toggle the startup flag to control the Jails that should be started
-# when the host OS boots up
+# Toggle the startup flag to control the Jails that should be started when the
+# host OS boots up
 startup=0
 
-# Toggle cloud-init; this setting will be used to determine the Linux
-# variant to download when creating a new Jail, as well as to determine
-# how the hostname should be initialized/updated whenever the setting is
-# changed
+# Toggle cloud-init; this setting will be used to determine the Linux variant to
+# download when creating a new Jail, as well as to determine how the hostname
+# should be initialized/updated whenever the setting is changed
 cloud=1
 
-# Timeout in seconds for the initial setup; this should be increased to
-# a higher value if you plan your setup defined in cloud_init or
-# initial_setup may take a while (i.e. if it exceeds 90 seconds). For
-# example, if you plan to install/upgrade several OS packages and/or
-# install and launch Docker containers during your initial setup, then
-# it would be a good idea to increase the timeout 300 seconds or higher.
-# Your Internet bandwidth could also be a factor that will help
-# determine an appropriate value.
+# Timeout in seconds for the initial setup; this should be increased to a higher
+# value if you plan your setup defined in cloud_init or initial_setup may take a
+# while (i.e. if it exceeds 90 seconds). For example, if you plan to
+# install/upgrade several OS packages and/or install and launch Docker
+# containers during your initial setup, then it would be a good idea to increase
+# the timeout 300 seconds or higher. Your Internet bandwidth could also be a
+# factor that will help determine an appropriate value.
 initial_setup_timeout=120
 
-# Set a custom internal hostname inside the Jail or leave empty to
-# automatically use the Jail's name for the hostname
+# Set a custom internal hostname inside the Jail or leave empty to automatically
+# use the Jail's name for the hostname
 hostname=
 
-# Enable or disable Secure Computing Mode (seccomp); disabling seccomp
-# filtering improves performance but at the expense of security
+# Enable or disable Secure Computing Mode (seccomp); disabling seccomp filtering
+# improves performance but at the expense of security
 seccomp=1
 
-# Linux Distro and release to use when creating a new Jail
+# Linux Distro and release to use when creating a NEW Jail
 distro=debian
 release=bookworm
 
@@ -34,28 +32,35 @@ release=bookworm
 gpu_passthrough_intel=0
 gpu_passthrough_nvidia=0
 
-# Use bridge networking to provide an isolated network namespace,
-# so Docker can manage firewall rules
-# Alternatively use --network-macvlan=eno1 instead of --network-bridge
-# Ensure to change eno1/br1 to the interface name you want to use
-# You may want to add additional options here, e.g. bind mounts
+
+# Use bridge networking to provide an isolated network namespace, so Docker can
+# manage firewall rules. Alternatively use --network-macvlan=eno1 instead of
+# --network-bridge. A custom interface name may also be specified for Macvlan;
+# for example, if the interface name defined in TrueNAS is "vlan10", but you'd
+# like the interface to be called "eth0" inside the Jail, use
+# --network-macvlan=vlan10:eth0. Be sure to change eno1/br1/vlan10 to the
+# correct interface name that appears on the System > Network screen. You may
+# also want to add additional options here, such as bind mounts.
 systemd_nspawn_user_args=
     --network-bridge=br1
     --resolv-conf=bind-host
     --system-call-filter='add_key keyctl bpf'
 
-# Script to run on the HOST before starting the Jail
-# Load kernel module and config kernel settings required for Docker
+
+# Script to run on the HOST before starting the Jail. Load kernel module and
+# config kernel settings required for Docker.
 pre_start_hook=
     #!/usr/bin/bash
     set -euo pipefail
+
     echo 'PRE_START_HOOK'
     modprobe br_netfilter
 
+
 # Configure networking and install Docker (NVIDIA Container Toolkit if
-# gpu_passthrough_nvidia=1) inside the Jail using cloud-init.
-# The #cloud-config is a required first-ine header and must not be
-# removed below. To use cloud_init, cloud=1 is required.
+# gpu_passthrough_nvidia=1) inside the Jail using cloud-init. The #cloud-config
+# is a required first-ine header and must not be removed below. To use
+# cloud_init, cloud=1 is required.
 #
 # See https://cloudinit.readthedocs.io/en/latest/reference/examples.html
 cloud_init=
@@ -76,8 +81,8 @@ cloud_init=
     package_update: true
     package_upgrade: true
 
-    # Install OpenSSH and dependencies that will be used by various
-    # scripts, as well as Docker dependencies
+    # Install OpenSSH and dependencies that will be used by various scripts, as
+    # well as Docker dependencies
     packages:
       - ca-certificates
       - curl
@@ -105,7 +110,7 @@ cloud_init=
 
     runcmd:
       # Install Docker
-      # https://docs.docker.com/engine/install/debian/#install-using-the-repository
+      # See https://docs.docker.com/engine/install/debian/#install-using-the-repository
       - install -m 0755 -d /etc/apt/keyrings
       - curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
       - chmod a+r /etc/apt/keyrings/docker.asc
@@ -117,7 +122,10 @@ cloud_init=
       - apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
       # Install NVIDIA Container Toolkit packages
-      # https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+      #
+      # NOTE: /usr/bin/nvidia-smi will be present when gpu_passthrough_nvidia=1
+      #
+      # See https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
       - |
         if [ -f /usr/bin/nvidia-smi ]; then
           curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey |
@@ -135,7 +143,8 @@ cloud_init=
 
       - docker info
 
-# You generally will not need to change the options below
+
+# There's no need to change the default systemd_run_default_args.
 systemd_run_default_args=
     --property=KillMode=mixed
     --property=Type=notify
@@ -146,6 +155,8 @@ systemd_run_default_args=
     --collect
     --setenv=SYSTEMD_NSPAWN_LOCK=0
 
+
+# There's no need to change the default systemd_nspawn_default_args.
 systemd_nspawn_default_args=
     --keep-unit
     --quiet

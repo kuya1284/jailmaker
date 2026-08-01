@@ -1,44 +1,71 @@
+# Toggle the startup flag to control the Jails that should be started when the
+# host OS boots up
 startup=0
-gpu_passthrough_intel=0
-gpu_passthrough_nvidia=0
-# Turning off seccomp filtering improves performance at the expense of security
+
+# Timeout in seconds for the initial setup; this should be increased to a higher
+# value if you plan your setup defined in cloud_init or initial_setup may take a
+# while (i.e. if it exceeds 90 seconds). For example, if you plan to
+# install/upgrade several OS packages and/or install and launch Docker
+# containers during your initial setup, then it would be a good idea to increase
+# the timeout 300 seconds or higher. Your Internet bandwidth could also be a
+# factor that will help determine an appropriate value.
+initial_setup_timeout=90
+
+# Enable or disable Secure Computing Mode (seccomp); disabling seccomp filtering
+# improves performance but at the expense of security
 seccomp=1
 
-# Use bridge networking to provide an isolated network namespace,
-# so NixOS can manage firewall rules
-# Ensure to change br1 to the interface name you want to use
-# You may want to add additional options here, e.g. bind mounts
-systemd_nspawn_user_args=--network-bridge=br1
+# Linux Distro and release to use when creating a NEW Jail
+distro=nixos
+release=24.05
+
+# Intel and NVIDIA GPU passthrough settings
+gpu_passthrough_intel=0
+gpu_passthrough_nvidia=0
+
+
+# Use bridge networking to provide an isolated network namespace, so NixOS can
+# manage firewall rules. Be sure to change eno1/br1/vlan10 to the correct
+# interface name that appears on the System > Network screen. You may also want
+# to add additional options here, such as bind mounts.
+systemd_nspawn_user_args=
+    --network-bridge=br1
     --bind-ro=./lxd.nix:/etc/nixos/lxd.nix
 
-# Script to run on the HOST before starting the Jail
-pre_start_hook=#!/usr/bin/env bash
+
+# Script to run on the HOST before starting the Jail.
+pre_start_hook=
+    #!/usr/bin/env bash
     set -euo pipefail
+
     echo 'PRE_START_HOOK'
 
-    # If there's no machine-id then this we're about to start the Jail for the first time
+    # If there's no machine-id then this we're about to start the Jail for the
+    # first time
     if [ ! -e ./rootfs/etc/machine-id ]; then
         echo 'BEFORE_FIRST_BOOT'
-        # Create empty Nix module to satisfy import in default LXC configuration.nix
+        # Create empty Nix module to satisfy import in default LXC
+        # configuration.nix
         echo '{ ... }:{}' > ./lxd.nix
         cp /etc/resolv.conf ./rootfs/etc/resolv.conf
     fi
 
-# Only used while creating the Jail
-distro=nixos
-release=24.05
 
-# # Example initial_setup which rebuild the system,
-# # for when you mount your own /etc/nixos/configuration.nix inside the Jail
-# initial_setup=#!/run/current-system/sw/bin/bash
+# Example initial_setup which rebuild the system, for when you mount your own
+# /etc/nixos/configuration.nix inside the Jail.
+# initial_setup=
+#     #!/run/current-system/sw/bin/bash
+
 #     . /etc/bashrc
 #     set -x
 #     ifconfig
 #     nixos-rebuild switch
 #     echo "All Done"
 
-# You generally will not need to change the options below
-systemd_run_default_args=--property=KillMode=mixed
+
+# There's no need to change the default systemd_run_default_args.
+systemd_run_default_args=
+    --property=KillMode=mixed
     --property=Type=notify
     --property=RestartForceExitStatus=133
     --property=SuccessExitStatus=133
@@ -47,7 +74,10 @@ systemd_run_default_args=--property=KillMode=mixed
     --collect
     --setenv=SYSTEMD_NSPAWN_LOCK=0
 
-systemd_nspawn_default_args=--keep-unit
+
+# There's no need to change the default systemd_nspawn_default_args.
+systemd_nspawn_default_args=
+    --keep-unit
     --quiet
     --boot
     --bind-ro=/sys/module

@@ -1,17 +1,45 @@
 # WARNING: EXPERIMENTAL CONFIG TEMPLATE!
+
+# Toggle the startup flag to control the Jails that should be started when the
+# host OS boots up
 startup=0
-gpu_passthrough_intel=0
-gpu_passthrough_nvidia=0
-# Turning off seccomp filtering improves performance at the expense of security
+
+# Timeout in seconds for the initial setup; this should be increased to a higher
+# value if you plan your setup defined in cloud_init or initial_setup may take a
+# while (i.e. if it exceeds 90 seconds). For example, if you plan to
+# install/upgrade several OS packages and/or install and launch Docker
+# containers during your initial setup, then it would be a good idea to increase
+# the timeout 300 seconds or higher. Your Internet bandwidth could also be a
+# factor that will help determine an appropriate value.
+initial_setup_timeout=90
+
+# Set a custom internal hostname inside the Jail or leave empty to automatically
+# use the Jail's name for the hostname
+hostname=
+
 # TODO: don't disable seccomp but specify which syscalls should be allowed
+# Enable or disable Secure Computing Mode (seccomp); disabling seccomp filtering
+# improves performance but at the expense of security
 seccomp=0
 
-# Use bridge networking to provide an isolated network namespace,
-# so Incus can manage firewall rules
-# Alternatively use --network-macvlan=eno1 instead of --network-bridge
-# Ensure to change eno1/br1 to the interface name you want to use
-# You may want to add additional options here, e.g. bind mounts
+# Linux Distro and release to use when creating a NEW Jail
+distro=debian
+release=bookworm
+
+# Intel and NVIDIA GPU passthrough settings
+gpu_passthrough_intel=0
+gpu_passthrough_nvidia=0
+
+
 # TODO: don't use --capability=all but specify only the required capabilities
+# Use bridge networking to provide an isolated network namespace, so Incus can
+# manage firewall rules. Alternatively use --network-macvlan=eno1 instead of
+# --network-bridge. A custom interface name may also be specified for Macvlan;
+# for example, if the interface name defined in TrueNAS is "vlan10", but you'd
+# like the interface to be called "eth0" inside the Jail, use
+# --network-macvlan=vlan10:eth0. Be sure to change eno1/br1/vlan10 to the
+# correct interface name that appears on the System > Network screen. You may
+# also want to add additional options here, such as bind mounts.
 systemd_nspawn_user_args=
     --network-bridge=br1
     --resolv-conf=bind-host
@@ -21,28 +49,33 @@ systemd_nspawn_user_args=
     --bind=/dev/vsock
     --bind=/dev/vhost-vsock
 
-# Script to run on the HOST before starting the Jail
-# Load kernel module and config kernel settings required for Incus
-pre_start_hook=#!/usr/bin/bash
+
+# Script to run on the HOST before starting the Jail. Load kernel module and
+# config kernel settings required for Incus.
+pre_start_hook=
+    #!/usr/bin/bash
     set -euo pipefail
+
     echo 'PRE_START_HOOK'
+
     echo 1 > /proc/sys/net/ipv4/ip_forward
     modprobe br_netfilter
     echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
     echo 1 > /proc/sys/net/bridge/bridge-nf-call-ip6tables
     modprobe vhost_vsock
 
-# Only used while creating the Jail
-distro=debian
-release=bookworm
 
-# Install Incus according to:
-# https://github.com/zabbly/incus#installation
-initial_setup=#!/usr/bin/bash
+# Install Incus inside the Jail using Bash.
+# See https://github.com/zabbly/incus#installation
+initial_setup=
+    #!/usr/bin/bash
     set -euo pipefail
+
     apt-get update && apt-get -y install curl
+
     mkdir -p /etc/apt/keyrings/
     curl -fsSL https://pkgs.zabbly.com/key.asc -o /etc/apt/keyrings/zabbly.asc
+
     sh -c 'cat <<EOF > /etc/apt/sources.list.d/zabbly-incus-stable.sources
     Enabled: yes
     Types: deb
@@ -53,11 +86,14 @@ initial_setup=#!/usr/bin/bash
     Signed-By: /etc/apt/keyrings/zabbly.asc
 
     EOF'
+
     apt-get update
     apt-get -y install incus incus-ui-canonical
 
-# You generally will not need to change the options below
-systemd_run_default_args=--property=KillMode=mixed
+
+# There's no need to change the default systemd_run_default_args.
+systemd_run_default_args=
+    --property=KillMode=mixed
     --property=Type=notify
     --property=RestartForceExitStatus=133
     --property=SuccessExitStatus=133
@@ -66,7 +102,10 @@ systemd_run_default_args=--property=KillMode=mixed
     --collect
     --setenv=SYSTEMD_NSPAWN_LOCK=0
 
-systemd_nspawn_default_args=--keep-unit
+
+# There's no need to change the default systemd_nspawn_default_args.
+systemd_nspawn_default_args=
+    --keep-unit
     --quiet
     --boot
     --bind-ro=/sys/module

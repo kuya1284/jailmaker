@@ -1,29 +1,62 @@
-# See also:
-# <https://github.com/Jip-Hop/jailmaker/tree/main/templates/router>
-#
+# See also: <https://github.com/kuya1284/jailmaker/tree/main/templates/router>
+
+# Toggle the startup flag to control the Jails that should be started when the
+# host OS boots up
 startup=0
-gpu_passthrough_intel=0
-gpu_passthrough_nvidia=0
-# Turning off seccomp filtering improves performance at the expense of security
+
+# Timeout in seconds for the initial setup; this should be increased to a higher
+# value if you plan your setup defined in cloud_init or initial_setup may take a
+# while (i.e. if it exceeds 90 seconds). For example, if you plan to
+# install/upgrade several OS packages and/or install and launch Docker
+# containers during your initial setup, then it would be a good idea to increase
+# the timeout 300 seconds or higher. Your Internet bandwidth could also be a
+# factor that will help determine an appropriate value.
+initial_setup_timeout=90
+
+# Set a custom internal hostname inside the Jail or leave empty to automatically
+# use the Jail's name for the hostname
+hostname=
+
+# Enable or disable Secure Computing Mode (seccomp); disabling seccomp filtering
+# improves performance but at the expense of security
 seccomp=1
 
-# Use bridge networking to provide an isolated network namespace
-# Alternatively use --network-macvlan=eno1 instead of --network-bridge
-# Ensure to change br0 to the HOST interface name you want to use
-# and br1 to the SECONDARY interface name you want to prepare
-# Substitute your own dnsmasq.d and TFTP dataset bindings
-systemd_nspawn_user_args=--network-bridge=br0
+# Linux Distro and release to use when creating a NEW Jail
+distro=debian
+release=bookworm
+
+# Intel and NVIDIA GPU passthrough settings
+gpu_passthrough_intel=0
+gpu_passthrough_nvidia=0
+
+
+# Use bridge networking to provide an isolated network namespace. Alternatively
+# use --network-macvlan=eno0 instead of --network-bridge. A custom interface
+# name may also be specified for Macvlan; for example, if the interface name
+# defined in TrueNAS is "vlan10", but you'd like the interface to be called
+# "eth0" inside the Jail, use --network-macvlan=vlan10:eth0. Be sure to change
+# eno0/br0/vlan10 to the HOST interface name that appears on the System >
+# Network screen and br1 (in post_start_hook below) to the SECONDARY interface
+# name you want to prepare. Substitute your own dnsmasq.d and TFTP dataset
+# bindings. You may also want to add additional options here, such as bind
+# mounts.
+systemd_nspawn_user_args=
+    --network-bridge=br0
     --network-veth-extra=ve-router-1:vee-1
     --resolv-conf=bind-host
     --system-call-filter='add_key keyctl bpf'
     --bind=/mnt/pool/subnet/dnsmasq.d:/etc/dnsmasq.d
     --bind-ro=/mnt/pool/subnet/tftpboot:/tftp
 
-# Script to run on the HOST before starting the Jail
-# Load kernel module and config kernel settings required for Podman
-pre_start_hook=#!/usr/bin/bash
+
+# Script to run on the HOST before starting the Jail. Load kernel module and
+# config kernel settings required for the subordinate LAN infrastructure.
+pre_start_hook=
+    #!/usr/bin/bash
     set -euo pipefail
+
     echo 'PRE_START_HOOK'
+
     echo 1 > /proc/sys/net/ipv4/ip_forward
     modprobe br_netfilter
     echo 1 > /proc/sys/net/bridge/bridge-nf-call-iptables
@@ -31,21 +64,23 @@ pre_start_hook=#!/usr/bin/bash
     modprobe iptable_nat
     modprobe iptable_filter
 
-# Script to run on the HOST after starting the Jail
-# For example to attach to multiple bridge interfaces
-post_start_hook=#!/usr/bin/bash
+
+# Script to run on the HOST after starting the Jail. For example, this will
+# attach to multiple bridge interfaces.
+post_start_hook=
+    #!/usr/bin/bash
     set -euo pipefail
+
     echo 'POST_START_HOOK'
+
     ip link set dev ve-router-1 master br1
     ip link set dev ve-router-1 up
     #ip link set dev eth2 master br1
 
-# Only used while creating the Jail
-distro=debian
-release=bookworm
 
-# Install and configure within the Jail
-initial_setup=#!/usr/bin/bash
+# Install and configure inside the Jail using Bash.
+initial_setup=
+    #!/usr/bin/bash
     set -euo pipefail
     
     # Catch up on updates
