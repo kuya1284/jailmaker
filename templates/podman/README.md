@@ -97,7 +97,7 @@ Add `sysctl net.ipv4.ip_unprivileged_port_start=23` to the `pre_start_hook` insi
 Install and enable cockpit:
 
 ```bash
-./jlmkr.py exec mypodmanjail bash -c "dnf -y install cockpit cockpit-podman && \
+./jlmkr.py exec mypodmanjail bash -c "dnf install -y cockpit cockpit-podman && \
   systemctl enable --now cockpit.socket && \
   ip a &&
   ip route | awk '/default/ { print \$9 }'"
