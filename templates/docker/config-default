@@ -62,7 +62,7 @@ initial_setup=
     #!/usr/bin/bash
     set -euo pipefail
 
-    apt update && apt -y install ca-certificates curl
+    apt-get update && apt-get install -y ca-certificates curl
 
     # Install Docker
     # https://docs.docker.com/engine/install/debian/#install-using-the-repository
@@ -74,8 +74,8 @@ initial_setup=
         "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian \
         $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
     
-    apt update
-    apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    apt-get update
+    apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
     # Install NVIDIA Container Toolkit packages.
     # NOTE: /usr/bin/nvidia-smi will be present when gpu_passthrough_nvidia=1
@@ -87,8 +87,8 @@ initial_setup=
           sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
           tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
 
-        apt update
-        apt install -y nvidia-container-toolkit
+        apt-get update
+        apt-get install -y nvidia-container-toolkit
 
         nvidia-ctk runtime configure --runtime=docker
         systemctl restart docker
