@@ -6,9 +6,13 @@
 
 ## Setup
 
-Check out the [config](./config) template file. You may provide it when asked during `./jlmkr.py create` or, if you have the template file stored on your NAS, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/lxd/config mylxdjail`.
+Check out the [config-default](./config-default) or [config-cloud](./config-cloud) template files. You may provide it when asked during `./jlmkr.py create`.
 
-We manually finish the setup by running the command below after creating and starting the Jail. Choose the `dir` storage backend during `lxd init` and answer `yes` to "Would you like the LXD server to be available over the network?"
+If you have the template file stored on your NAS, and if you'd like to use the **default** config, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/lxd/config-default mylxdjail`.
+
+If you'd like to use the **cloud-init** config, you may provide it directly by running `./jlmkr.py create --start --config /mnt/tank/path/to/lxd/config-cloud mylxdjail`.
+
+Manually finish the setup by running the command below after creating and starting the Jail. Choose the `dir` storage backend during `lxd init` and answer `yes` to "Would you like the LXD server to be available over the network?"
 
 ```bash
 ./jlmkr.py exec mylxdjail bash -c 'lxd init &&
@@ -39,7 +43,7 @@ A reboot will resolve the issue (until you start the LXD Jail again).
 
 ### ZFS Issues
 
-If you create a new dataset on your pool (e.g. `tank`) called `lxd` from the TrueNAS CE web GUI and tell LXD to use it during `lxd init`, then you will run into issues. Firstly you'd have to run `apt-get install -y --no-install-recommends zfsutils-linux` inside the Jail to install the ZFS userspace utils and you've have to add `--bind=/dev/zfs` to the `systemd_nspawn_user_args` in the Jail config. By mounting `/dev/zfs` into this Jail, **it will have total control of the storage on the host!**
+If you create a new dataset on your pool (e.g. `tank`) called `lxd` from the TrueNAS CE web GUI and tell LXD to use it during `lxd init`, then you will run into issues. Firstly you'd have to run `apt install -y --no-install-recommends zfsutils-linux` inside the Jail to install the ZFS userspace utils and you've have to add `--bind=/dev/zfs` to the `systemd_nspawn_user_args` in the Jail config. By mounting `/dev/zfs` into this Jail, **it will have total control of the storage on the host!**
 
 But then TrueNAS doesn't seem to like the ZFS datasets created by LXD. I get the following errors when browsing the sub-datasets:
 
@@ -67,7 +71,7 @@ Refer to the [Incus README](../incus/README.md) as a lot of it applies to LXD to
 
 ## Ideas
 
-Instead of installing `snapd` and `lxd` from the `initial_setup` script, it's possible to install [the `lxd-installer` package](https://packages.ubuntu.com/noble/lxd-installer) instead, which is a wrapper to install the lxd snap on demand. This can be done on a rootfs which is not booted (e.g. in a chroot, Dockerfile, or with `systemd-nspawn` without the `--boot` flag). Another option is to use [a cloud variant image from linuxcontainers.org](https://images.linuxcontainers.org) or [other sources](https://cloud-images.ubuntu.com/noble/current/) as I think they already include lxd. These images als come with `cloud-init`, which is a standardized way to customize a container (or VM) during the first boot. Benefit of using that would be a standardized way to customize the image rootfs. Downside could be more bloated images as it depends on Python and more.
+Instead of installing `snapd` and `lxd` from the `initial_setup` script, it's possible to install [the `lxd-installer` package](https://packages.ubuntu.com/noble/lxd-installer) instead, which is a wrapper to install the LXD snap on demand. This can be done on a rootfs which is not booted (e.g. in a chroot, Dockerfile, or with `systemd-nspawn` without the `--boot` flag). Another option is to use [a cloud variant image from linuxcontainers.org](https://images.linuxcontainers.org) or [other sources](https://cloud-images.ubuntu.com/noble/current/) as I think they already include LXD. These images als come with `cloud-init`, which is a standardized way to customize a container (or VM) during the first boot. Benefit of using that would be a standardized way to customize the image rootfs. Downside could be more bloated images as it depends on Python and more.
 
 ## References
 
