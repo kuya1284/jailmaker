@@ -22,6 +22,10 @@ usermod -aG sudo USERNAME
 
 This WILL require a non-blank password, and any command run with sudo will be run as root not as the user. But it saves time compared to switching users to root to install/change things then switching back.
 
+### Create a non-root user using cloud-init
+
+Rather than do all this manually, you may also automatically create the user using [cloud-init](https://cloud-init.io/) when creating a new Jail. Some of the folders in the [templates directory](./templates) contain a `config-cloud` template that can be used as a starting point and as a reference. [cloud-init - All cloud config exmaples](https://docs.cloud-init.io/en/latest/reference/examples.html#including-users-and-groups) contains additional information and more detailed examples that can help with this.
+
 ### Switch to user
 
 ```sh
@@ -33,6 +37,8 @@ su -l USERNAME
 While logged in as root run `passwd`.
 
 ## Common Tweaks
+
+The following commands can be handled automatically when creating a new Jail using the `initial_setup` or `cloud_init` config options. For example, with a **cloud-config**, you can use the `package_update` module to [update the apt data on first boot](https://docs.cloud-init.io/en/latest/reference/examples.html#update-apt-database-on-first-boot). You may also use the `packages` module to [install arbitrary packages on first boot](https://docs.cloud-init.io/en/latest/reference/examples.html#install-arbitrary-packages). But the commands can also be manually executed anytime once the Jail has been created and is up and running.
 
 ### Update repository list 
 
