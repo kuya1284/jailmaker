@@ -69,16 +69,18 @@ With the new `--network-veth-extra` interface link created and the host side add
 Some services require the use of port 80 or 443, or would benefit from a separate IP. For these situations the easiest network configuration is the MAC VLAN configuration. This creates a virtual interface with its own separate randomly generated MAC address and IP. The default config uses DHCP by default, but can easily be set to a Static IP.
 
 ### Macvlan Flaws
-Any services in the Jail cannot communicate with the direct host (TrueNAS). The Jail can communicate with any other Jail or device on the network, besides TrueNAS or VMs hosted on TrueNAS. This may be a benefit (security) or disadvantage (no communication) depending on your service. If that's required it would be better to use [Bridge Networking](#bridge-networking).
+Any services in the Jail cannot communicate with the direct host (TrueNAS) **if on the same subnet**. The Jail can communicate with any other Jail or device on the network, besides TrueNAS or VMs hosted on TrueNAS but again, only when one the same subnet. This may be a benefit (security) or disadvantage (no communication) depending on your service. If that's required, you have two options. You must either use [Bridge Networking](#bridge-networking), or you need to run your Jail(s) on a separate VLAN. Setting up a VLAN goes beyond the scope of Jailmaker, but please note that it is a viable option.
 
 ### Macvlan Setup
 
-Add the following argument to the "additional flags" prompt of Jail creation or the "systemd_nspawn_user_arguments" line of the Jail config file: `--network-macvlan=eno1 --resolv-conf=bind-host`. Where eno1 is the name of your physical network interface.
+Add the following argument to the "additional flags" prompt of Jail creation or the "systemd_nspawn_user_arguments" line of the Jail config file: `--network-macvlan=eno1 --resolv-conf=bind-host`. Where `eno1` is the name of your physical network interface as shown on the `System > Network` screen in the TrueNAS GUI.
+
+If you have a VLAN interface setup in TrueNAS, you may also use that interface: `--network-macvlan=vlan10`. Inside the Jail and by default, the name of the interface will be `host0`. If you'd like to use a custom name inside the Jail, such as `eth0`, you can specify that name using `--network-macvlan=vlan10:eth0`.
 
 ### Macvlan Static IP
-To set a Static IP you need to disable DHCP in the Macvlan config file `/etc/systemd/network/mv-dhcp.network`. You can do this with a network client like WinSCP by navigating into the Jail's filesystem then the path above, or by using a text editing program like nano by running `nano /etc/systemd/network/mv-dhcp.network` in the Jail's shell.
+When it comes to setting a Static IP, you have two options. You can either set a Static Reservation on your router, or you can disable DHCP in the Macvlan config file `/etc/systemd/network/mv-dhcp.network`. The former will probably be the easiest approach, especially since **systemd nspawn** automatically generates the MAC address of the interface inside the Jail based on the **Jail's name**. As long as the name of the Jail *DOES NOT* change, the MAC address will persist and will allow you to reliable use it to set a Static Reservation.
 
-The DHCP in [Network] needs to be set to false, an Address (static IP) needs to be added, a Gateway needs to be defined (e.g. your router such as 192.168.0.1) and the entire DHCP section needs to be removed.
+However, if you'd prefer to set a Static IP Address instead of using a Static Reservation, you will need to disable DHCP. You can do this with a network client like WinSCP by navigating into the Jail's filesystem at the path above, or by using a text editing program like nano and running `nano /etc/systemd/network/mv-dhcp.network` in the Jail's shell. The DHCP in `[Network]` needs to be set to false, the Static IP Address needs to be added, a Gateway needs to be defined (e.g. your router such as 192.168.0.1) and the entire DHCP section needs to be removed.
 
 An example static IP configuration is as follows:
 ```
@@ -95,9 +97,9 @@ Then restart the network interface inside the Jail `systemctl restart systemd-ne
 
 ## DNS via DHCP
 
-If you're not using host networking, and you're not using the `--resolv-conf=` in case of Bridge/Macvlan networking, then you have to configure the DNS servers to use.
+If you're not using **host networking**, and you're not using the `--resolv-conf=` in the case of Bridge/Macvlan networking, then you have to manually configure the DNS servers.
 
-To get DNS servers via DHCP install and enable `resolvconf`.
+To get DNS servers via DHCP, install and enable `resolvconf`.
 
 ```shell
 # Only run this inside the Jail!
