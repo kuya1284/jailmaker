@@ -3326,6 +3326,7 @@ class Jailmaker:
 
         parser.set_defaults(is_split_args=is_split_args)
 
+        parser.add_help = True
         parser.add_argument(
             '-h',
             '--help',
