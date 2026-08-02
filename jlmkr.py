@@ -3042,8 +3042,14 @@ class Jail:
         if not (self._is_valid_name_or_hostname(self._name) and self._is_jail_exists()):
             return 1
 
+        if args:
+            print()
+            Message.eprint('The `shell` command no longer accepts arguments. Use `exec` instead.')
+            print()
+            return 1
+
         try:
-            machinectl = subprocess.run(['machinectl', 'shell', self._name, *args], check=True)
+            machinectl = subprocess.run(['machinectl', 'shell', self._name], check=True)
         except subprocess.CalledProcessError as e:
             return e.returncode
 
