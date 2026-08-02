@@ -4,7 +4,7 @@ Persistent Linux **"Jails"** on TrueNAS CE (formerly TrueNAS Scale) to install s
 [Docker](https://www.docker.com/), [Portainer](https://www.portainer.io/), [Podman](https://podman.io/), etc.) with full 
 access to all files via bind mounts.
 
-## Project Maintenance
+## PROJECT MAINTENANCE
 
 ### July 10, 2026
 
@@ -39,28 +39,28 @@ as time permits to help address issues that may arise whenever something stops f
 version of TrueNAS CE.
 
 
-## Video Tutorial
+## VIDEO TUTORIAL
 
 [![TrueNAS - Setting up Sandboxes with Jailmaker - YouTube Video](https://img.youtube.com/vi/S0nTRvAHAP8/0.jpg)
 <br>
 Watch on YouTube](https://www.youtube.com/watch?v=S0nTRvAHAP8 "TrueNAS - Setting up Sandboxes with Jailmaker - YouTube Video")
 
-## Disclaimer
+## DISCLAIMER
 
 **USING THIS SCRIPT IS AT YOUR OWN RISK! IT COMES WITHOUT WARRANTY AND IS NOT SUPPORTED BY IXSYSTEMS.**
 
-## Summary
+## SUMMARY
 
 TrueNAS CE can create persistent Linux **Jails** with `systemd-nspawn`. This script helps with the following:
 
 * Setting up the Jail so it won't be lost when you upgrade TrueNAS CE
 * Choosing a distro (Debian 12 strongly recommended, but Ubuntu, Arch Linux or Rocky Linux seem good choices too)
 * Will create a ZFS dataset for each Jail if the `jailmaker` directory is a dataset (easy snapshotting)
-* Optional: configuring the Jail so you can run Docker inside it
-* Optional: GPU passthrough (Intel, NVIDIA with drivers bind mounted from the host, [AMD reportedly works too](https://github.com/Jip-Hop/jailmaker/issues/109#issuecomment-2216306765))
+* OPTIONAL: Configuring the Jail so you can run Docker inside it
+* OPTIONAL: GPU passthrough (Intel, NVIDIA with drivers bind mounted from the host, [AMD reportedly works too](https://github.com/Jip-Hop/jailmaker/issues/109#issuecomment-2216306765))
 * Starting the Jail with your config applied
 
-## Installation
+## INSTALLATION
 
 Beginning with 24.04 (Dragonfish), TrueNAS CE (previously TrueNAS Scale) officially includes the `systemd-nspawn` 
 containerization program in the base system. Technically there's nothing to install. You only need the `jlmkr.py` script 
@@ -97,9 +97,24 @@ it instead of `./jlmkr.py`.
 The alias will be available the next time you load the shell, but to use the alias immediately you can 
 `source ~/.bashrc` or `source ~/.zshrc`, as appropriate.
 
-## Usage
+## USAGE
 
-### Create Jail
+### View List of Available LXC Images 
+
+When creating a Jail, you'll be given the opportunity to specify the Distro and Release to use. You may also view a list of available LXC images in advance by using the following command
+
+```shell
+./jlmkr.py images
+```
+
+Jailmaker also allows you to create a Jail using [cloud-init](https://cloud-init.io/). To view a list of cloud-init variants, add the `--cloud` flag to the command.
+
+```shell
+./jlmkr.py images --cloud
+```
+
+
+### Create a New Jail
 
 Creating a Jail with the default settings is as simple as:
 
@@ -113,7 +128,7 @@ By default, the hostname in the Jail will default to the Jail name; however, you
 ./jlmkr.py create --start --hostname myhostname myjail
 ```
 
-You may also specify a path to a config template, for a quick and consistent Jail creation process.
+You may also specify a path to a config template, for a quick and consistent Jail creation process. The [templates](./templates) folder contain sample templates that can be used as a starting point.
 
 ```shell
 ./jlmkr.py create --start --config /path/to/config/template myjail
@@ -125,33 +140,37 @@ Or you can override the default config by using flags.
 ./jlmkr.py create --start --distro ubuntu --release jammy myjail --bind-ro='/mnt'
 ```
 
-Or you can override the options in the config template using flags as well. See `./jlmkr.py create --help` for the 
-available options. Anything passed after the Jail name will be passed to `systemd-nspawn` when starting the Jail. See 
-the `systemd-nspawn` manual for available options, specifically 
-[Mount Options](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Mount_Options) and 
-[Networking Options](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Networking_Options) 
-are frequently used.
+Or you can override the default config with the same flags but install the [cloud-init variant](https://cloud-init.io/).
+
+```shell
+./jlmkr.py create --start --cloud --distro ubuntu --release jammy myjail --bind-ro='/mnt'
+```
+
+Or you can override more options in the config template using other flags as well. See `./jlmkr.py create --help` for all available options. Anything passed after the Jail name will be passed to `systemd-nspawn` when starting the Jail. See the `systemd-nspawn` manual for available options, specifically [Mount Options](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Mount_Options) and [Networking Options](https://manpages.debian.org/bookworm/systemd-container/systemd-nspawn.1.en.html#Networking_Options) are frequently used.
 
 ```shell
 ./jlmkr.py create --start --config /path/to/config/template --distro ubuntu --release jammy myjail --bind-ro='/mnt'
 ```
 
-If you omit the Jail name, the interactive session will be used to configure the Jail. You'll be presented with 
-questions, which will guide you through the process.
+Omitting the Jail name will start an interactive session that will allow you to configure the Jail manually. You'll be presented with questions, which will guide you through the process.
 
 ```shell
 ./jlmkr.py create
 ```
 
-After answering the questions, a new Jail will be created and will start automatically if you answered "Yes" to the 
+After answering the questions, a new Jail will be created and will start automatically if you answered **"Yes"** to the 
 question about starting the Jail immediately.
 
-#### Overriding Options
-The priority of the options are handled in the following order when creating a Jail, 
-1. Interactive inputs (HIGHEST, but only when Jail name is omitted)
-2. CLI flags
-3. Config template
-4. Default config (LOWEST)
+### Configuration Lifecycle
+The priority of the options when creating a Jail are handled in the following order.
+
+| Stage              | Behavior                                                                                                                                                                                                                                                                                 | Precedence |
+|--------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------|
+| Default Config     | An immutable config that's baked directly into the Jailmaker script.                                                                                                                                                                                                                     | Lowest     |
+| Config Template    | User-provided config template that can be specified using the `--config` (or `-c`) flag. The options in the template will override values in the default config; however, the default config can likewise be overriden using CLI flags (or interactive inputs) when creating a new Jail. |            |
+| CLI Flags          | Flags that can be set when executing the `jlmkr.py create` command. The flags can be used to override both the default config and whatever is set in the config template. See `jlmkr.py create --help` for all available flags.                                                          |            |
+| Interactive Inputs | By ommitting the Jail name when executing the `jlmkr.py create` command, an interactive session will begin. Any value entered in any of the inputs will have the highest priority and will override all CLI flags, options in the config template, and options in the default config.    | Highest    |
+
 
 ### Startup Jails on Boot
 
@@ -262,9 +281,7 @@ View a Jail's logs.
 
 ### NVIDIA Proprietary Driver Install/Unistall
 
-TrueNAS 25.10 (Goldeye) and newer replaced the NVIDIA Proprietary driver with Open Kernel driver. You may replace the 
-Open Kernel driver with the Proprietary driver (thanks to **zzzhouuu's** [manually compiled GPU driver extensions](https://github.com/zzzhouuu/truenas-nvidia-drivers)) 
-using the following command, which restore functionality to legacy NVIDIA GPUs, such as Pascal, Maxwell, Volta, etc.
+Beginning with 25.10 (Goldeye), TrueNAS CE replaced the NVIDIA Proprietary driver with Open Kernel driver. You may replace the Open Kernel driver with the Proprietary driver (thanks to **zzzhouuu's** [manually compiled GPU driver extensions](https://github.com/zzzhouuu/truenas-nvidia-drivers)) using the following command, which restore functionality to legacy NVIDIA GPUs, such as Pascal, Maxwell, Volta, etc.
 
 ```shell
 ./jlmkr.py nvidia --action install
@@ -274,6 +291,18 @@ Execute the following command to restore the Open Kernel driver.
 
 ```shell
 ./jlmkr.py nvidia --action uninstall
+```
+
+View the current installation status, version installed, and persistence mode status 
+
+```shell
+./jlmkr.py nvidia --action status
+```
+
+View the verbose details of the driver that's currently installed 
+
+```shell
+./jlmkr.py nvidia --action version
 ```
 
 **NOTE:** The commands above will have no effect on TrueNAS version older than 25.10. When `gpu_passthrough_nvidia` is 
