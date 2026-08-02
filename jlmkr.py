@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 
 """
-Create persistent Linux 'Jails' on TrueNAS CE, with full access to \
-all files via bind mounts, thanks to systemd-nspawn!
+Create persistent Linux 'Jails' on TrueNAS CE, with full access to all \
+files via bind mounts, thanks to systemd-nspawn!
 """
 
 __version__ = '3.0.1'
@@ -10,8 +10,7 @@ __author__ = 'Jip-Hop'
 __credits__ = 'kuya1284'
 __copyright__ = 'Copyright (C) 2023, Jip-Hop'
 __license__ = 'LGPL-3.0-only'
-__disclaimer__ = """USE THIS SCRIPT AT YOUR OWN RISK!
-IT COMES WITHOUT WARRANTY AND IS NOT SUPPORTED BY IXSYSTEMS."""
+__disclaimer__ = 'USE THIS SCRIPT AT YOUR OWN RISK! IT COMES WITHOUT WARRANTY AND IS NOT SUPPORTED BY IXSYSTEMS.'
 
 import argparse
 import configparser
@@ -494,6 +493,7 @@ class Chroot:
 
 class Message:
     STYLES = {
+        'blue': '\033[94m',
         'bold': '\033[1m',
         'clear': '\033[0m',
         'green': '\033[92m',
@@ -3172,6 +3172,18 @@ class Jailmaker:
                 ],
             },
             {
+                'name': 'help',
+                'help': 'Show this help message and exit',
+                'func': self.show_help,
+                'options_or_positional_args': [
+                    {
+                        'name_or_flags': ['-v', '--verbose'],
+                        'help': 'Show the verbose help message and exit',
+                        'action': 'store_true',
+                    },
+                ]
+            },
+            {
                 'name': 'images',
                 'help': 'List available images to create Jails from',
                 'func': lambda cloud: LXC.get_images(is_cloud_variant=cloud),
@@ -3362,13 +3374,174 @@ class Jailmaker:
             return []
 
 
-    def show_help(self):
+    def _show_verbose_help(self):
+        """
+        Shows the customized verbose help message
+        """
+        def _get_prepared_flags_and_args(flags_or_positional_args, usage_indent):
+            prepared_flags = {
+                'usage': [],
+                'details': [],
+                'padding': 0
+            }
+
+            prepared_args = {
+                'usage': [],
+                'details': [],
+                'padding': 0
+            }
+
+            if not flags_or_positional_args:
+                return prepared_flags, prepared_args
+
+            for flag_or_args in flags_or_positional_args:
+                name_or_flags = flag_or_args.get('name_or_flags')
+                nargs = flag_or_args.get('nargs')
+                help_text = flag_or_args.get('help') or ''
+
+                styled_name_or_flags = name_or_flags
+
+                if isinstance(name_or_flags, list):
+                    styled_name_or_flags = ', '.join(styled_name_or_flags)
+                    name_or_flags = name_or_flags[-1]
+
+                is_flag = name_or_flags[0] == '-'
+                is_optional = (is_flag and not flag_or_args.get('required')) or nargs in ['?', '*']
+                wrapped_name_or_flag = f'[{name_or_flags}]' if is_optional else name_or_flags
+
+                styled_name_or_flags = Message.get_styled(styled_name_or_flags, 'blue')
+                padding = len(styled_name_or_flags) + 2
+
+                if is_flag:
+                    flag_action = flag_or_args.get('action')
+                    flag_choices = flag_or_args.get('choices')
+                    flag_input = ''
+
+                    if flag_action != 'store_true':
+                        if flag_choices:
+                            flag_input = ', '.join(map(str, flag_choices))
+                            flag_input = f'({flag_input})'
+                        else:
+                            flag_input = name_or_flags.replace('-', '').upper()
+
+                        flag_input = f'{flag_input}  '
+
+                        padding += len(flag_input)
+
+                    prepared_flags['usage'].append(f'{usage_indent} {wrapped_name_or_flag}')
+                    prepared_flags['details'].append({
+                        'styled': f'{styled_name_or_flags} {flag_input}'.strip(),
+                        'help': help_text,
+                    })
+                    prepared_flags['padding'] = max(prepared_flags['padding'], padding)
+                    continue
+
+                prepared_args['usage'].append(wrapped_name_or_flag)
+                prepared_args['details'].append({
+                    'styled': styled_name_or_flags,
+                    'help': help_text,
+                })
+                prepared_args['padding'] = max(prepared_args['padding'], padding)
+
+            return prepared_flags, prepared_args
+
+
+        def _get_command_details(flag_or_arg_details, padding):
+            if not flag_or_arg_details:
+                return ''
+
+            formatted_details = []
+
+            for info in flag_or_arg_details:
+                info['styled'] = info['styled'].ljust(padding)
+                formatted_details.append(f"    {info['styled']}{info['help']}")
+
+            return '\n'.join(formatted_details)
+
+        def _get_commands():
+            commands = []
+
+            for command in self._COMMANDS:
+                name = command.get('name')
+                desc = command.get('help')
+
+                usage = f'    {self.SCRIPT_NAME} {name}'
+                usage_indent = ' ' * len(usage)
+
+                flags, positional_args = _get_prepared_flags_and_args(
+                    command.get('options_or_positional_args') or [],
+                    usage_indent
+                )
+
+                name_styled = Message.get_styled(name, 'magenta', True)
+                name_styled = name_styled.ljust(len(name_styled) + 4)
+                desc_styled = Message.get_styled(desc, 'magenta', True)
+
+                commands.append(f'  {name_styled}{desc_styled}')
+                commands.append('')
+
+                commands.append('  Usage:')
+                usage_flags = '\n'.join(flags['usage']).lstrip()
+                usage_args = ' '.join(positional_args['usage'])
+                flags_or_args = f'{usage_flags}\n{usage_indent} {usage_args}'.strip()
+                commands.append(f'{usage} {flags_or_args}\n')
+
+                details = _get_command_details(flags['details'], flags['padding'])
+                if details:
+                    commands.append('  Options:')
+                    commands.append(f"{details}\n")
+
+                details = _get_command_details(positional_args['details'], positional_args['padding'])
+                if details:
+                    commands.append('  Arguments:')
+                    commands.append(f"{details}\n")
+
+                commands.append('')
+
+            return '\n'.join(commands)
+
+
+        help_msg = [
+            'Description:',
+            f'  {__doc__.strip()}',
+            '',
+            'Usage:',
+            f'  {self.SCRIPT_NAME} [command] [-h] [-v]',
+            '',
+            'Options:',
+            '  -h, --help\tShow this verbose help message and exit',
+            "  -v, --version\tShow program's version number and exit",
+            '',
+            'Commands:',
+            _get_commands(),
+            Message.DISCLAIMER.strip(),
+        ]
+
+        print()
+        print('\n'.join(help_msg))
+
+
+    def show_help(self, **help_options):
+        """
+        Shows the simple or verbose help message
+        """
+        is_verbose = help_options.pop('verbose', False)
+
+        if is_verbose:
+            self._show_verbose_help()
+            print()
+            return 0
+
         print()
         self._parser.print_help()
         print()
 
 
     def show_help_on_misuse(self):
+        """
+        Shows the help message when a command wasn't executed correctly
+        """
+
         # Ignore all args after the first '--'
         args_to_parse = self._split_at_string(sys.argv[1:], '--')[0]
 
