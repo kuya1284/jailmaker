@@ -392,7 +392,7 @@ stick with common systemd based distros (Debian, Ubuntu, Arch Linux, etc.) you s
 ## Filing Issues and Community Support
 
 When in need of help or when you think you've found a bug in **Jailmaker**, 
-[please start with reading this](https://github.com/Jip-Hop/jailmaker/discussions/135).
+[please start with reading this](https://github.com/kuya1284/jailmaker/discussions/2).
 
 ## References
 

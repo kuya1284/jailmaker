@@ -8,7 +8,7 @@ assignees: ''
 ---
 
 **READ THIS FIRST**
-[How to ask for help? (including discussion vs issue)](https://github.com/Jip-Hop/jailmaker/discussions/135)
+[How to ask for help? (including discussion vs issue)](https://github.com/kuya1284/jailmaker/discussions/2)
 
 **Is your feature request related to a problem? Please describe.**
 A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
