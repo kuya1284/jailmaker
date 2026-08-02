@@ -3318,22 +3318,22 @@ class Jailmaker:
             return args_list, []
 
     @staticmethod
-    def _add_parser(subparser, **kwargs):
+    def _add_parser(subparser, **definitions):
         # Commands having additional arguments after the Jail name
-        is_split_args = kwargs.pop('split_args', False)
+        is_split_args = definitions.pop('split_args', False)
 
         # Additional positional arguments
-        options_or_positional_args = kwargs.pop('options_or_positional_args', [])
+        options_or_positional_args = definitions.pop('options_or_positional_args', [])
 
         # Never add help with the built-in add_help because it'll be
         # added below as needed
-        kwargs['add_help'] = False
+        definitions['add_help'] = False
 
-        kwargs['epilog'] = Message.DISCLAIMER
-        kwargs['exit_on_error'] = False
+        definitions['epilog'] = Message.DISCLAIMER
+        definitions['exit_on_error'] = False
 
-        func = kwargs.pop('func', None)
-        parser = subparser.add_parser(**kwargs)
+        func = definitions.pop('func', None)
+        parser = subparser.add_parser(**definitions)
         parser.set_defaults(func=func)
 
         parser.set_defaults(is_split_args=is_split_args)
