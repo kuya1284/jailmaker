@@ -1657,7 +1657,7 @@ class Jail:
             self._return_code = e.returncode
 
 
-    def _exec_command(self, cmd):
+    def _exec_command(self, cmd_and_args):
         """
         Executes a command in the Jail with given name.
         """
@@ -1670,7 +1670,7 @@ class Jail:
             '--wait',
             '--collect',
             '--service-type=exec',
-            *cmd,
+            *cmd_and_args,
         ]
 
         try:
@@ -3056,7 +3056,7 @@ class Jail:
         return machinectl.returncode
 
 
-    def exec(self, cmd):
+    def exec(self, cmd_and_args):
         """
         Executes a command in the Jail with given name and returns the
         return code
@@ -3065,7 +3065,7 @@ class Jail:
             return 1
 
         try:
-            systemd_run = self._exec_command(cmd)
+            systemd_run = self._exec_command(cmd_and_args)
         except subprocess.CalledProcessError as e:
             return e.returncode
 
@@ -3172,8 +3172,8 @@ class Jailmaker:
                     self._JAIL_NAME_HELP.copy(),
                     {
                         'name_or_flags': 'cmd',
-                        'help': 'Command to execute',
-                        'nargs': '*',
+                        'help': 'Command with or without arguments to execute',
+                        'nargs': '+',
                     },
                 ],
             },
