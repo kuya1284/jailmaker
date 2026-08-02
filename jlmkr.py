@@ -3363,7 +3363,9 @@ class Jailmaker:
 
 
     def show_help(self):
+        print()
         self._parser.print_help()
+        print()
 
 
     def show_help_on_misuse(self):
@@ -3401,13 +3403,17 @@ class Jailmaker:
                     is_print_help = args.get('help')
 
                 if is_print_help:
+                    print()
                     self._commands[command].print_help()
+                    print()
                     sys.exit()
         except ExceptionWithParser as e:
             # Print help output on error, e.g. due to:
             # "error: the following arguments are required"
             if e.parser.add_help:
+                print()
                 e.parser.print_help()
+                print()
                 sys.exit()
 
 
@@ -3561,7 +3567,9 @@ class Jailmaker:
                 print()
                 sys.exit(Jail().create())
 
+            print()
             self._parser.print_help()
+            print()
             sys.exit()
 
         if is_split_args and jail_name:
