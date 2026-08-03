@@ -404,6 +404,9 @@ systemd_nspawn_default_args=
                 self.my_read_file(fp)
         except FileNotFoundError:
             Message.eprint(f'Unable to find config file: {jail_config_path}')
+            return False
+
+        return True
 
 
     def my_set(self, option, value):
@@ -712,12 +715,12 @@ class System:
     @staticmethod
     def get_zfs_base_path():
         """
-        Get ZFS dataset path for Jailmaker directory.
+        Get ZFS dataset path for Jailmaker directory/dataset.
         """
         zfs_base_path = System.get_zfs_dataset(Jailmaker.SCRIPT_DIR_PATH)
 
         if not zfs_base_path:
-            Message.fail('Failed to get dataset path for Jailmaker directory.')
+            Message.fail('Failed to get dataset path for Jailmaker directory/dataset.')
 
         return Path(zfs_base_path)
 
@@ -725,8 +728,8 @@ class System:
     @staticmethod
     def create_zfs_dataset(absolute_path):
         """
-        Create a ZFS dataset inside the Jailmaker directory at the
-        provided absolute path.
+        Create a ZFS dataset inside the Jailmaker directory/dataset at
+        the provided absolute path.
 
         Examples:
         - /mnt/mypool/jailmaker/jails
@@ -745,7 +748,7 @@ class System:
     @staticmethod
     def remove_zfs_dataset(jail_path):
         """
-        Remove a ZFS dataset inside the Jailmaker directory at the
+        Remove a ZFS dataset inside the Jailmaker directory/dataset at the
         provided absolute path.
 
         Example: /mnt/mypool/jailmaker/jails/oldjail
@@ -755,10 +758,29 @@ class System:
 
         Message.eprint(f'Removing ZFS Dataset "{dataset_to_remove}"...')
 
-        # subprocess.CalledProcessError will be caught by create_jail()
         try:
             zfs_destroy = ['zfs', 'destroy', '-r', dataset_to_remove]
             subprocess.run(zfs_destroy, capture_output=True, check=True)
+        except subprocess.CalledProcessError:
+            return False
+
+        return True
+
+
+    @staticmethod
+    def rename_zfs_dataset(old_jail_path, new_jail_path):
+        """
+        Renames a ZFS dataset inside the Jailmaker directory/dataset to
+        a new name.
+
+        Example: /mnt/mypool/jailmaker/jails/oldjail to
+        /mnt/mypool/jailmaker/jails/newjail
+        """
+        Message.eprint(f'Renaming ZFS Dataset "{old_jail_path}" to "{new_jail_path}"...')
+
+        try:
+            zfs_rename = ['zfs', 'rename', old_jail_path, new_jail_path]
+            subprocess.run(zfs_rename, capture_output=True, check=True)
         except subprocess.CalledProcessError:
             return False
 
@@ -1511,16 +1533,16 @@ class Jail:
 
 
     @staticmethod
-    def _is_name_available(name, warn=True):
+    def _is_name_available(name, is_warn=True):
         """
         Confirms if a Jail name is available for use.
         """
         if not System.get_jail_path(name).exists():
             return True
 
-        if warn:
+        if is_warn:
             print()
-            Message.eprint(f'Jail with this name "{name}" already exists.')
+            print(Message.get_styled('Jail with this name "{name}" already exists.', 'yellow'))
 
         return False
 
@@ -2047,24 +2069,25 @@ class Jail:
         return is_start_now
 
 
+    def _ask_for_hostname(self, hostname):
+        while True:
+            prompt = 'Enter hostname for Jail (press ENTER or leave blank to use Jail name): '
+            hostname = Message.input_with_default(prompt, hostname).strip()
+
+            if not hostname:
+                return ''
+
+            if not self._is_valid_name_or_hostname(hostname):
+                continue
+
+            return hostname
+
+
     def _init_config_from_user_input(self, create_options, is_interactive, is_start_now):
         """
         Reads the config options from user inputs. The values read will
         replace the default options.
         """
-        def _ask_for_hostname(hostname):
-            while True:
-                prompt = 'Enter hostname for Jail (press ENTER or leave blank to use Jail name): '
-                hostname = Message.input_with_default(prompt, hostname).strip()
-
-                if not hostname:
-                    return ''
-
-                if not self._is_valid_name_or_hostname(hostname):
-                    continue
-
-                return hostname
-
         def _ask_and_set(key, prompt):
             answer = 'y' if self._config.my_getboolean(key) else 'n'
             self._config.my_set(key, Message.confirm(prompt, answer))
@@ -2078,7 +2101,7 @@ class Jail:
         # Set the hostname only if it wasn't already set via CLI or a
         # config template, falling back to the Jail name when necessary
         if not self._config.my_get('hostname'):
-            self._config.my_set('hostname', _ask_for_hostname(self._name) or self._name)
+            self._config.my_set('hostname', self._ask_for_hostname(self._name) or self._name)
 
         is_cli_distro = create_options.get('distro') is not None
         is_cli_release = create_options.get('release') is not None
@@ -2307,11 +2330,13 @@ class Jail:
         return is_start_now
 
 
-    def _cleanup(self):
+    def _cleanup(self, dataset=None):
         """
         Clean up Jail.
         """
-        if System.get_zfs_dataset(self._system_path):
+        dataset = dataset or System.get_zfs_dataset(self._system_path)
+
+        if dataset:
             Message.eprint(f'Cleaning up "{self._system_path}"...')
 
             if not System.remove_zfs_dataset(self._system_path):
@@ -2819,8 +2844,153 @@ class Jail:
             return return_code
 
         print()
-        self._cleanup()
+        self._cleanup(dataset)
         return 0
+
+
+    def rename(self, new_name):
+        """
+        Renames a Jail with given name to the target name, along with
+        the dataset/directory on the Host.
+        """
+        def _start():
+            # Update the paths using the new Jail name
+            self._name = new_name
+            self._set_system_path()
+            self._set_rootfs_path()
+
+            print()
+
+            jlmkr_edit = Message.get_styled(f'`jlmkr.py edit {self._name}`', 'magenta')
+
+            Message.dprint(
+                f"""
+                Jail was renamed successfully; however, the hostname was not. You may update the 
+                hostname now or you can do so later using {jlmkr_edit}.
+                """,
+                False,
+                'yellow'
+            )
+            print()
+
+            if Message.confirm('Would you like to update the hostname in the Jail now?', 'y'):
+                self._init_config()
+
+                config_path = System.get_jail_config_path(self._name)
+
+                if not self._config.parse_config_file(config_path):
+                    Message.eprint('Configuration file is missing. Aborting...')
+                    return 1
+
+                new_hostname = self._ask_for_hostname(self._name) or self._name
+
+                is_cloud_variant = self._config.my_getboolean('cloud', False)
+                self._set_hostname(new_hostname, is_cloud_variant)
+                self._config.my_set('hostname', new_hostname)
+
+                with config_path.open('w') as fp:
+                    self._config.my_write(fp)
+
+                config_path.chmod(0o600)
+                print()
+
+            print(f'Starting Jail with new name "{self._name}"...')
+            self.start()
+            print()
+
+            jlmkr_exec = Message.get_styled(f'`jlmkr.py exec {self._name} ifconfig`', 'magenta')
+
+            Message.dprint(
+                f"""
+                Just as a reminder, be sure to update the MAC Address on your router if you have a 
+                Static IP Reservation configured for this Jail. You can obtain the new MAC Address  
+                using the following command or using whatever network package you have installed in 
+                the Jail:
+                {jlmkr_exec}
+                """,
+                False,
+                'yellow'
+            )
+            print()
+
+            return 0
+
+
+        if not (self._is_name_available(new_name)
+            and self._is_valid_name_or_hostname(self._name)
+            and self._is_jail_exists()
+        ):
+            return 1
+
+        self._set_system_path()
+        old_path = System.get_zfs_dataset(self._system_path)
+        is_dataset = bool(old_path)
+
+        new_path = old_path.replace(f'/{self._name}', f'/{new_name}')
+
+        if not is_dataset:
+            old_path = Path(self._system_path)
+            new_path = old_path.with_name(new_name)
+
+        dataset_or_directory = 'DATASET' if is_dataset else 'DIRECTORY'
+
+        Message.dprint(
+            f"""
+            DANGER: THE JAIL AND THE "{old_path}" {dataset_or_directory}  
+            ARE GOING TO BE RENAMED, WHICH WILL CHANGE THE MAC ADDRESS OF ONE OR 
+            MORE NETWORK INTERFACES. IF YOU HAVE A STATIC IP RESERVATION SET ON 
+            YOUR ROUTER FOR THE JAIL, BE SURE TO UPDATE THE MAC ADDRESS 
+            ACCORDINGLY. BACK UP YOUR DATA BEFORE CONTINUING; PRESS CTRL+C TO ABORT!
+            """,
+            color='red'
+        )
+
+        check = input(Message.get_styled(
+            f'\nWARNING: Type "{new_name}" to confirm renaming the Jail.\n\n',
+            'yellow'
+        ))
+
+        if check != new_name:
+            Message.eprint('Wrong name entered. Aborting....')
+            print()
+            return 1
+
+        if self._is_running():
+            print()
+
+            question = f"""
+                Jail "{self._name}" is currently running and will need to be  
+                stopped and restarted. Would you like to continue?
+            """
+            question = ' '.join(question.split())
+
+            if not Message.confirm(question, 'n'):
+                print('You decided to stop... Aborting....')
+                print()
+                return 0
+
+            return_code = self.stop()
+
+            if return_code != 0:
+                return return_code
+
+        if is_dataset:
+            if not System.rename_zfs_dataset(old_path, new_path):
+                print()
+                Message.eprint(f'Failed to rename "{self._name}"; pool/dataset is busy or resource is in use.')
+
+            return _start()
+
+        # Rename a legacy Jail that was never converted to a dataset
+        old_path.rename(new_path)
+
+        if not new_path.exists():
+            print()
+            Message.eprint(f'Failed to rename "{self._name}"; an unknown error occurred.')
+
+        return _start()
+
+
 
 
     def start(self):
@@ -2838,9 +3008,7 @@ class Jail:
         self._set_rootfs_path()
         self._init_config()
 
-        self._config.parse_config_file(System.get_jail_config_path(self._name))
-
-        if not self._config:
+        if not self._config.parse_config_file(System.get_jail_config_path(self._name)):
             Message.eprint('Configuration file is missing. Aborting...')
             return 1
 
@@ -3250,6 +3418,20 @@ class Jailmaker:
                 'options_or_positional_args': [self._JAIL_NAME_HELP.copy()],
             },
             {
+                'name': 'rename',
+                'help': 'Rename a Jail',
+                'func': lambda jail_name, new_name: Jail(jail_name).rename(new_name),
+                'split_args': True,
+                'options_or_positional_args': [
+                    self._JAIL_NAME_HELP.copy(),
+                    {
+                        'name_or_flags': 'new_name',
+                        'help': 'New name for the Jail',
+                        'type': str,
+                    },
+                ],
+            },
+            {
                 'name': 'restart',
                 'help': 'Restart a running Jail',
                 'func': lambda jail_name: Jail(jail_name).restart(),
@@ -3264,7 +3446,9 @@ class Jailmaker:
                     self._JAIL_NAME_HELP.copy(),
                     {
                         'name_or_flags': 'args',
-                        'help': 'Args to pass to machinectl shell',
+
+                        # Args are only being accepted in order to
+                        # display the message to use "exec" instead
                         'nargs': '*',
                     },
                 ],
