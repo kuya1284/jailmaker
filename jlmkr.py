@@ -519,6 +519,16 @@ class Message:
 
 
     @staticmethod
+    def getCheckOrTrue():
+        return Message.get_styled('\u2714' if sys.stdout.isatty() else 'True', 'green')
+
+
+    @staticmethod
+    def getXOrFalse():
+        return Message.get_styled('\u2717' if sys.stdout.isatty() else 'False', 'red')
+
+
+    @staticmethod
     def eprint(error='', is_bold=False):
         """
         Print to stderr.
@@ -3204,7 +3214,7 @@ class Jailmaker:
             {
                 'name': 'list',
                 'help': 'List Jails',
-                'func': self.get_jails,
+                'func': self.show_jails,
             },
             {
                 'name': 'log',
@@ -3596,22 +3606,20 @@ class Jailmaker:
                 sys.exit()
 
 
-    def get_jails(self):
+    def show_jails(self):
         """
         List all available and running Jail.
         """
-        def _print_table(header, list_of_objects, empty_value):
+        def _print_table(header, jails_list):
             # Find max width for each column
             widths = defaultdict(int)
 
-            for obj in list_of_objects:
-                for hdr in header:
-                    value = obj.get(hdr)
+            for jail_data in jails_list:
+                for name in header:
+                    value = jail_data.get(name)
+                    value_width = 1 if isinstance(value, bool) else len(value)
 
-                    if value is None:
-                        obj[hdr] = value = empty_value
-
-                    widths[hdr] = max(widths[hdr], len(str(value)), len(str(hdr)))
+                    widths[name] = max(widths[name], value_width, len(name))
 
             # Print header
             print(Message.get_styled(
@@ -3620,13 +3628,24 @@ class Jailmaker:
             ))
 
             # Print rows
-            for obj in list_of_objects:
-                print(' '.join(str(obj.get(hdr)).ljust(widths[hdr]) for hdr in header))
+            for jail_data in jails_list:
+                cols = []
+
+                for name in header:
+                    value = jail_data.get(name)
+                    value_width = 1 if isinstance(value, bool) else len(value)
+
+                    if isinstance(value, bool):
+                        value = Message.getCheckOrTrue() if value else Message.getXOrFalse()
+
+                    # Can't use ljust() here because of the use of the
+                    # ANSI characters, so pad with spaces instead
+                    cols.append(value + (' ' * (widths[name] - value_width)))
+
+                print(' '.join(cols))
 
 
         jails = {}
-        empty_value_indicator = '-'
-
         jail_names = self._get_all_names()
 
         if not jail_names:
@@ -3652,33 +3671,46 @@ class Jailmaker:
         }
 
         for jail_name in jail_names:
-            jails[jail_name] = {'name': jail_name, 'running': False}
+            jails[jail_name] = {
+                'name': jail_name,
+                'running': False,
+                'startup': False,
+                'intel_gpu': False,
+                'nvidia_gpu': False,
+                'distro': False,
+                'release': False,
+                'cloud': False,
+                'address(es)': False,
+            }
+
             jail = jails[jail_name]
 
             config = self._init_config()
             config.parse_config_file(System.get_jail_config_path(jail_name))
 
             if config:
+                jail['cloud'] = config.my_getboolean('cloud')
                 jail['startup'] = config.my_getboolean('startup')
-                jail['gpu_intel'] = config.my_getboolean('gpu_passthrough_intel')
-                jail['gpu_nvidia'] = config.my_getboolean('gpu_passthrough_nvidia')
+                jail['intel_gpu'] = config.my_getboolean('gpu_passthrough_intel')
+                jail['nvidia_gpu'] = config.my_getboolean('gpu_passthrough_nvidia')
 
             if jail_name not in running_machines:
                 # Manually parse os-release
                 os_info = System.get_jail_os_info(jail_name)
 
-                jail['os'] = os_info.get('ID')
-                jail['version'] = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
+                jail['distro'] = (os_info.get('ID') or False).title()
 
+                version = os_info.get('VERSION_ID') or os_info.get('VERSION_CODENAME')
+                jail['release'] = (version or False).title()
                 continue
 
             machine = running_machines[jail_name]
 
             # Augment the dict with output from machinectl
             jail['running'] = True
-            jail['os'] = machine['os'] or None
-            jail['version'] = machine['version'] or None
-            jail['addresses'] = empty_value_indicator
+            jail['distro'] = (machine['os'] or False).title()
+            jail['release'] = (machine['version'] or False).title()
+            jail['address(es)'] = False
 
             addresses = machine.get('addresses')
 
@@ -3686,22 +3718,26 @@ class Jailmaker:
                 continue
 
             addresses = addresses.split('\n')
-            jail['addresses'] = addresses[0] + ('...' if len(addresses) > 1 else '')
 
+            num_extra = len(addresses) - 1
+            jail['address(es)'] = addresses[0] + (f' + {num_extra}' if num_extra else '')
+
+        print()
         _print_table(
             [
                 'name',
                 'running',
                 'startup',
-                'gpu_intel',
-                'gpu_nvidia',
-                'os',
-                'version',
-                'addresses',
+                'intel_gpu',
+                'nvidia_gpu',
+                'distro',
+                'release',
+                'cloud',
+                'address(es)',
             ],
-            sorted(jails.values(), key=lambda x: x['name']),
-            empty_value_indicator
+            sorted(jails.values(), key=lambda x: x['name'])
         )
+        print()
 
         return 0
 
