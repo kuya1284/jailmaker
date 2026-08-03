@@ -70,6 +70,27 @@ The alias will be available the next time you load the shell, but to use the ali
 
 ## USAGE
 
+### View Available Commands 
+
+To view the list of available commands, you may run the following command
+
+```shell
+./jlmkr.py help
+```
+
+or
+
+```shell
+./jlmkr.py --help
+```
+
+To view the commands with more details, add the `--verbose` (or `-v`) flag.
+
+```shell
+./jlmkr.py help --verbose
+```
+
+
 ### View List of Available LXC Images 
 
 When creating a Jail, you'll be given the opportunity to specify the Distro and Release to use. You may also view a list of available LXC images in advance by using the following command
@@ -202,6 +223,14 @@ Delete a Jail and remove its files (requires confirmation).
 
 ```shell
 ./jlmkr.py remove myjail
+```
+
+### Rename Jail
+
+Rename a Jail, its dataset/directory, and its internal hostname (requires confirmation).
+
+```shell
+./jlmkr.py rename oldjailname newjailname
 ```
 
 ### Stop Jail
