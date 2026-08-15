@@ -2793,14 +2793,14 @@ class Jail:
             return 0
 
         print()
-        question = dedent(Message.get_styled(
+        question = dedent(
             f"""
             You must restart "{self._name}" for your changes to take effect. 
             
             Would you like to restart the Jail now?
-            """,
-            'yellow'
-        )).strip()
+            """.rstrip()
+        )
+        question = Message.get_styled(question, 'yellow')
 
         if Message.confirm(question, 'n'):
             print()
