@@ -2377,6 +2377,10 @@ class Jail:
         the internal hostname to the top of the hosts file to preserve
         the hostname named after the Jail.
         """
+        if not hostname:
+            # Nothing to do
+            return
+
         # Configure the hostname using cloud-init?
         if is_cloud_variant:
             meta_data_file = self._rootfs_path / 'var/lib/cloud/seed/nocloud/meta-data'
